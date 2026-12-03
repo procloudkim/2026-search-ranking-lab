@@ -1,0 +1,22 @@
+[project]
+name = "search-ranking-lab"
+version = "0.0.0"
+description = "한국어 문서 검색의 순위화 기법을 같은 평가 세트로 전후 측정하는 실험"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["eval"]
+
+[tool.mypy]
+strict = true
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+]
