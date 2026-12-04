@@ -1,0 +1,2 @@
+# MIRACL에서 받은 파일은 줄바꿈을 포함해 받은 그대로 둔다(data/miracl-ko-dev/README.md의 해시)
+data/miracl-ko-dev/*.tsv -text

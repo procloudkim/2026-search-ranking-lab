@@ -150,3 +150,146 @@ Success: no issues found in 4 source files
 **기록해 둘 것**
 
 - ir_measures와 함께 패키지 4개를 프로젝트의 가상 환경(`.venv/`, Windows 드라이브)에 설치하는 데 27.71초가 걸렸다. 같은 패키지를 WSL 쪽 파일 시스템의 임시 가상 환경에 설치할 때는 0.4초였다. 가상 환경을 옮기는 결정은 계획 4.1절 18번에 있다.
+
+### 이슈 #3: 데이터 옮기기와 말뭉치 부분집합
+
+**옮긴 파일**
+
+기획 때 받아 둔 MIRACL 한국어 파일 9개를 다시 내려받지 않고 옮겼다. 옮기기 전과 옮긴 뒤에 `sha256sum`으로 잰 해시가 9개 모두 같았다.
+
+```
+$ cd ~/.cache/search-ranking-lab/2026-12-03-interview-scratchpad
+$ sha256sum miracl-ko/* miracl-ko-corpus/* > <임시 폴더>/before.sha256
+$ mv miracl-ko ~/.cache/search-ranking-lab/miracl-ko
+$ mv miracl-ko-corpus ~/.cache/search-ranking-lab/miracl-ko-corpus
+$ mv ~/.cache/search-ranking-lab/miracl-ko/{topics,qrels}.miracl-v1.0-ko-dev.tsv <저장소>/data/miracl-ko-dev/
+$ (옮긴 곳에서 같은 9개 파일에 sha256sum을 실행) > <임시 폴더>/after.sha256
+$ diff <(sort before.sha256) <(sort after.sha256)
+$ cut -c1-16,65- before.sha256
+88827ccc5b64e531  miracl-ko/qrels.miracl-v1.0-ko-dev.tsv
+7719e296a61f599a  miracl-ko/qrels.miracl-v1.0-ko-train.tsv
+a365552cfc997a89  miracl-ko/topics.miracl-v1.0-ko-dev.tsv
+4e7d8544a23aa657  miracl-ko/topics.miracl-v1.0-ko-test-a.tsv
+2cc504df1daaebd1  miracl-ko/topics.miracl-v1.0-ko-test-b.tsv
+552c5fe3c6d71fa3  miracl-ko/topics.miracl-v1.0-ko-train.tsv
+c56a31883a291504  miracl-ko-corpus/docs-0.jsonl.gz
+fecd2886124e78c3  miracl-ko-corpus/docs-1.jsonl.gz
+93e90d098d78f50a  miracl-ko-corpus/docs-2.jsonl.gz
+```
+
+`diff`는 아무것도 내지 않았다.
+
+| 파일 | 옮긴 곳 |
+|---|---|
+| dev의 질의와 정답 (2개) | 저장소의 `data/miracl-ko-dev/` |
+| train의 질의와 정답, test-a · test-b의 질의 (4개) | `~/.cache/search-ranking-lab/miracl-ko/` |
+| 말뭉치 `docs-0.jsonl.gz` ~ `docs-2.jsonl.gz` (3개) | `~/.cache/search-ranking-lab/miracl-ko-corpus/` |
+
+받은 파일 9개가 원본과 같은지도 확인했다. Hugging Face의 파일 목록(`https://huggingface.co/api/datasets/<데이터셋>/tree/main/<폴더>`)을 `curl`로 받아, 거기에 있는 객체 ID를 대조했다.
+
+- dev의 질의와 정답: 목록의 git 객체 ID가 `git hash-object`의 값과 같았고, `git add` 뒤에 `git ls-files -s`로 본 값과도 같았다(질의 `b8d7a91d…`, 정답 `a8cb5029…`). git에 저장된 바이트가 원본과 같다는 뜻이다. 줄바꿈이 바뀌지 않도록 `.gitattributes`에 `-text`를 적었다.
+- 말뭉치 3개: 목록의 SHA-256이 `sha256sum`의 값과 같았다.
+- train의 질의와 정답, test-a · test-b의 질의 4개: 목록의 git 객체 ID가 `git hash-object`의 값과 같았다.
+
+**출처와 라이선스 표기**
+
+`data/miracl-ko-dev/README.md`에 출처, 받은 날, 해시, 라이선스 표기를 적었다. 데이터셋 카드의 메타데이터에 표기된 라이선스는 두 데이터셋(`miracl/miracl`, `miracl/miracl-corpus`) 모두 Apache-2.0이었다(2026-12-04에 Hugging Face의 API로 확인). Apache-2.0의 4절 (a)는 받는 사람에게 라이선스의 사본을 주라고 정하므로, 라이선스 전문을 `data/miracl-ko-dev/LICENSE`로 함께 두었다.
+
+**부분집합을 만드는 방법**
+
+- 판정된 문단(dev와 train의 정답 파일에 나오는 문단) 전부에, 나머지에서 뽑은 N개를 더한다. N과 시드는 `corpus/subset.toml` 한 곳에 있다(N = 100,000은 임시 값, 시드 = 2026).
+- 뽑는 방법: 문단 ID를 「시드:문단 ID」로 SHA-256 해시하고, 해시 값이 작은 순서로 N개를 고른다. 결과가 말뭉치 파일 안의 순서와 무관하고, N을 키우면 작은 N으로 뽑은 문단을 그대로 포함한다. 표준 라이브러리의 `random.sample`은 Python 문서가 버전 사이의 같은 결과를 보장하지 않아서 쓰지 않았다. SHA-256만 쓰므로 Python 버전에 기대지 않게 만든 것이고, 두 가지 Python 버전에서 실행해 확인하지는 않았다.
+- 부분집합 파일은 말뭉치의 줄을 고치지 않고 말뭉치의 순서대로 쓴 JSONL이다. 압축하지 않았다(gzip은 기본 설정에서 머리말에 압축한 시각을 넣으므로, 같은 내용이라도 해시가 달라질 수 있다).
+- 문단 ID가 겹치거나, 판정된 문단이 말뭉치에 없거나, N이 나머지보다 크면 오류로 멈춘다.
+
+**실행한 명령과 출력**
+
+`make subset`은 10.5초가 걸렸다(`time`의 real 값). 출력은 목록 파일(`artifacts/subset.json`)의 내용과 같다.
+
+```
+$ make subset
+uv run python -m corpus.subset
+{
+  "output": "subset/passages.jsonl",
+  "sha256": "15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e",
+  "n": 100000,
+  "seed": 2026,
+  "inputs": {
+    "docs-0.jsonl.gz": "c56a31883a291504aa9c97968fb7a5fbcc9ea1099ee1810200249e1afb7fc55d",
+    "docs-1.jsonl.gz": "fecd2886124e78c3aa87c59604ac9909c23165415c70a96f4edb95677b5ed0cd",
+    "docs-2.jsonl.gz": "93e90d098d78f50a9e76dd2e64608d65e0563787954f848da9b04286f81b75d9",
+    "qrels.miracl-v1.0-ko-dev.tsv": "88827ccc5b64e531b25f70eef30202d33daa9bfa3ac8cceadf5cdbd5ca5034df",
+    "qrels.miracl-v1.0-ko-train.tsv": "7719e296a61f599a64fd102f62a1ce0d257199c8da2aca90e1c66ddcb9644a93"
+  },
+  "passages": {
+    "corpus": 1486752,
+    "judged": 12601,
+    "subset": 112601
+  },
+  "qrels": {
+    "qrels.miracl-v1.0-ko-dev.tsv": {
+      "queries": 213,
+      "judgments": 3057,
+      "relevant": 547
+    },
+    "qrels.miracl-v1.0-ko-train.tsv": {
+      "queries": 868,
+      "judgments": 12767,
+      "relevant": 1973
+    }
+  }
+}
+```
+
+수는 계획 4.2절의 값과 모두 같다: 말뭉치 1,486,752문단, 판정된 문단 12,601개, dev 질의 213개와 판정 3,057건(관련 547건), train 질의 868개와 판정 12,767건(관련 1,973건). 부분집합은 112,601문단(12,601 + 100,000)이고 파일 크기는 54,427,907바이트다.
+
+`make subset`을 한 번 더 실행했을 때(별도의 프로세스) 목록 파일이 첫 실행과 같았고, `sha256sum`으로 잰 부분집합 파일의 해시도 목록 파일의 값과 같았다.
+
+```
+$ cp artifacts/subset.json <임시 폴더>/subset.run1.json
+$ make subset > /dev/null
+$ diff <임시 폴더>/subset.run1.json artifacts/subset.json
+$ sha256sum ~/.cache/search-ranking-lab/subset/passages.jsonl
+15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e  ~/.cache/search-ranking-lab/subset/passages.jsonl
+```
+
+`diff`는 아무것도 내지 않았다. 코드 검토에서도 `build_subset`을 `PYTHONHASHSEED`가 다른 두 프로세스에서 실행했고, 두 해시가 같았다.
+
+```
+$ make test
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus
+collected 22 items
+
+eval/test_metrics.py .........                                           [ 40%]
+eval/test_public_tool.py .                                               [ 45%]
+corpus/test_data_counts.py ...                                           [ 59%]
+corpus/test_subset.py .........                                          [100%]
+
+============================== 22 passed in 1.64s ==============================
+$ make typecheck
+uv run mypy eval corpus
+Success: no issues found in 8 source files
+```
+
+**검사가 보는 것**
+
+- `corpus/test_subset.py`의 뽑는 규칙 검사 7개: 첫 검사의 기대값은 `sha256sum` 명령으로 따로 구한 순서다. 나머지는 입력 순서와 무관한지, N을 키우면 앞서 뽑은 문단이 남는지, 시드가 다르면 결과가 다른지, 잘못된 입력 세 가지에서 멈추는지를 본다. 이 가운데 입력 순서, N, 시드의 검사 3개는 처음 실행에서 바로 통과했다.
+- 같은 파일의 만들기 검사 2개: 임시 폴더의 작은 말뭉치 파일 2개와 정답 파일 2개로 부분집합과 목록 파일의 내용을 본다. 두 번 만들어 해시를 비교하는 검사는 한 프로세스 안에서 문단 10개로 하는 것이어서, 프로세스마다 달라지는 순서에 기대는 오류는 잡지 못한다. 그 확인은 위의 두 번째 `make subset`이 맡는다.
+- `corpus/test_data_counts.py`의 3개: dev의 수는 저장소 안의 파일을 직접 읽어 대조한다. 말뭉치와 train의 수는 저장소 밖에 있으므로, `make subset`이 세어 목록 파일에 적은 수를 대조한다. 그래서 이 검사는 말뭉치가 없는 곳에서도 통과하며, 그때 확인하는 것은 목록 파일에 기록된 수다. 말뭉치나 train의 정답 파일이 바뀌어도 이 검사는 알아차리지 못하고, `make subset`을 다시 실행해 목록 파일의 해시와 비교해야 드러난다. 목록 파일이 지금의 설정(N, 시드)과 dev 정답 파일로 만들어졌는지도 본다. `corpus/subset.toml`의 N을 99,999로 바꾸면 이 검사가 실패하는 것을 확인했다.
+
+**말뭉치 파일이 커밋되지 않게 막은 것**
+
+`.gitignore`에 `*.jsonl`과 `*.jsonl.gz`를 넣었다. 프로젝트 폴더에는 이런 파일이 없고(`find`로 0개), 추적되는 파일에도 없다.
+
+```
+$ git check-ignore -v docs-0.jsonl.gz subset/passages.jsonl
+.gitignore:7:*.jsonl.gz	docs-0.jsonl.gz
+.gitignore:6:*.jsonl	subset/passages.jsonl
+```
+
+dev의 TSV 파일, 목록 파일, 설정 파일은 이 규칙에 걸리지 않는다(`git check-ignore`가 아무것도 내지 않았다). 이 규칙은 저장소 전체에 적용되므로, 저장소 안에 두는 검색 결과 파일(이슈 #5)의 형식을 JSONL로 정하면 그 파일도 무시된다. 그때는 예외를 추가해야 한다.

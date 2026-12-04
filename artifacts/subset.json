@@ -1,0 +1,30 @@
+{
+  "output": "subset/passages.jsonl",
+  "sha256": "15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e",
+  "n": 100000,
+  "seed": 2026,
+  "inputs": {
+    "docs-0.jsonl.gz": "c56a31883a291504aa9c97968fb7a5fbcc9ea1099ee1810200249e1afb7fc55d",
+    "docs-1.jsonl.gz": "fecd2886124e78c3aa87c59604ac9909c23165415c70a96f4edb95677b5ed0cd",
+    "docs-2.jsonl.gz": "93e90d098d78f50a9e76dd2e64608d65e0563787954f848da9b04286f81b75d9",
+    "qrels.miracl-v1.0-ko-dev.tsv": "88827ccc5b64e531b25f70eef30202d33daa9bfa3ac8cceadf5cdbd5ca5034df",
+    "qrels.miracl-v1.0-ko-train.tsv": "7719e296a61f599a64fd102f62a1ce0d257199c8da2aca90e1c66ddcb9644a93"
+  },
+  "passages": {
+    "corpus": 1486752,
+    "judged": 12601,
+    "subset": 112601
+  },
+  "qrels": {
+    "qrels.miracl-v1.0-ko-dev.tsv": {
+      "queries": 213,
+      "judgments": 3057,
+      "relevant": 547
+    },
+    "qrels.miracl-v1.0-ko-train.tsv": {
+      "queries": 868,
+      "judgments": 12767,
+      "relevant": 1973
+    }
+  }
+}

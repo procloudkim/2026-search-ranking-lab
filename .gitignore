@@ -2,3 +2,6 @@
 __pycache__/
 .pytest_cache/
 .mypy_cache/
+# 말뭉치와 부분집합은 ~/.cache/search-ranking-lab/에 둔다(docs/00-PLAN.md 4.1절 14번)
+*.jsonl
+*.jsonl.gz

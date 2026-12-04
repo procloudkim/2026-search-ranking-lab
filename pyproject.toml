@@ -10,7 +10,7 @@ dependencies = []
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["eval"]
+testpaths = ["eval", "corpus"]
 
 [tool.mypy]
 strict = true
