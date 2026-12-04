@@ -52,7 +52,7 @@ def _corpus_lines(corpus_files: Sequence[Path]) -> Iterator[bytes]:
             yield from lines
 
 
-def _sha256(path: Path) -> str:
+def file_sha256(path: Path) -> str:
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
@@ -80,10 +80,10 @@ def build_subset(
 
     return {
         "output": f"{out_path.parent.name}/{out_path.name}",
-        "sha256": _sha256(out_path),
+        "sha256": file_sha256(out_path),
         "n": n,
         "seed": seed,
-        "inputs": {path.name: _sha256(path) for path in [*corpus_files, *qrels_files]},
+        "inputs": {path.name: file_sha256(path) for path in [*corpus_files, *qrels_files]},
         "passages": {
             "corpus": len(passage_ids),
             "judged": len(judged_ids),

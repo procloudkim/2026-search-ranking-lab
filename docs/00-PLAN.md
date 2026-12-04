@@ -75,10 +75,11 @@ status: 계획 확정 (기획 인터뷰 완료, 구현 미착수)
 | 13 | 신뢰구간의 비교 대상 | 둘 다 적는다. 주된 값은 넣기 직전 줄과의 차이이고, 기준선과의 차이는 옆 칸에 둔다 | 원칙 3의 「기술마다 전후 한 줄」에 맞추고, 7절 검사 4에 처음 정했던 기준선과의 차이도 함께 보인다 |
 | 14 | 데이터를 두는 위치 | 색인 데이터, 모델 파일, 말뭉치는 `~/.cache/search-ranking-lab/` 아래에 둔다. 기획 때 받은 파일은 `~/.cache/search-ranking-lab/2026-12-03-interview-scratchpad/`에 복사되어 있으므로, 다시 내려받지 않고 거기서 옮겨 쓴다(옮겨 쓸 파일은 5절) | 프로젝트 폴더가 있는 `/mnt/d`는 9p 파일 시스템이다 |
 | 15 | 저장해 둔 산출물을 두는 위치 | 크기로 나눈다. 검색 결과 파일, 지표, LLM 출력, 목록 파일은 저장소 안에 둔다. dev 정답(qrels)과 질의 파일도 저장소 안에 두고, 출처와 라이선스 표기를 같은 폴더에 함께 둔다. 임베딩은 `~/.cache/search-ranking-lab/`에 두고 목록 파일에 해시만 적는다 | 저장소를 내려받은 사람이 `make eval`을 바로 실행할 수 있다. 대가: `make eval`은 임베딩 없이 저장소 안의 파일만으로 실행되어야 하고, 임베딩은 `make rebuild`로 다시 만들어 목록 파일의 해시와 대조한다 |
-| 16 | 색인의 구성 | 색인은 샤드 1개, 복제본 0개이고 그 값이 `queries/`의 설정 파일에 있다. 다시 색인할 때는 색인을 새로 만든다. 이 규칙은 결과 표의 줄을 재는 평가용 색인에만 적용한다. 6단계의 증분 색인은 예외이고, 증분 색인의 결과를 새로 만든 색인과 비교하는 것을 6단계의 검사로 둔다 | 노드 하나로 실행하므로 복제본을 두지 않는다. 샤드 수와 점수의 관계는 4번 티켓에서 OpenSearch 공식 문서로 확인해 `docs/log.md`에 적는다 |
+| 16 | 색인의 구성 | 색인은 샤드 1개, 복제본 0개이고 그 값이 `queries/`의 설정 파일에 있다. 다시 색인할 때는 색인을 새로 만든다. 이 규칙은 결과 표의 줄을 재는 평가용 색인에만 적용한다. 6단계의 증분 색인은 예외이고, 증분 색인의 결과를 새로 만든 색인과 비교하는 것을 6단계의 검사로 둔다 | 노드 하나로 실행하므로 복제본을 두지 않는다. 샤드 수와 점수의 관계는 4번 티켓에서 OpenSearch 공식 문서로 확인해 `docs/log.md`에 적는다(확인한 내용은 `docs/log.md`의 이슈 #4 기록에 있다) |
 | 17 | 코드 라이선스 | MIT. `LICENSE` 파일은 0단계의 첫 티켓에서 만들고, 저작권자 이름은 procloudkim으로 적는다 | MIT는 직접 쓴 코드에만 적용된다. 그래서 저장소 안의 dev 질의와 정답 파일 폴더에는 MIRACL의 출처와 라이선스 표기를 따로 둔다(15번) |
 | 18 | 가상 환경의 위치 | 이슈 #9 전에 `~/.cache/search-ranking-lab/` 아래로 옮긴다. 개인 경로는 커밋되는 파일에 넣지 않고, 옮긴 뒤 `make test` 통과와 설치 시간을 `docs/log.md`에 적는다 | 프로젝트 폴더가 Windows 드라이브에 있어서 `uv`가 파일을 복사했고, 패키지 11개를 설치하는 데 36.62초가 걸렸다(`docs/log.md`의 2026-12-03 기록). 1단계에서 임베딩 모델의 실행 환경이 추가된다 |
 | 19 | 지표를 대조할 공개 평가 도구 | ir_measures 0.4.3. nDCG@10과 Recall@100은 이 도구가 pytrec_eval-terrier 0.5.11(trec_eval의 Python 바인딩)을 불러서 계산하고, MRR@10은 이 도구에 들어 있는 `msmarco` 계산기가 계산한다 | 2026-12-04에 4.3절의 방법대로 설치를 확인해서 정했다(이슈 #2). 후보 네 개가 모두 이 PC에 설치되었고, 그 가운데 pytrec_eval 0.5는 import에 실패했다. 나머지 가운데 세 지표를 순위 제한과 함께 바로 계산하고, 검색 결과가 없는 질의를 0으로 채워 평균을 내며, 설치되는 패키지가 적은 것을 골랐다. 대가: 점수가 같은 문단의 순서를 nDCG · Recall 쪽과 MRR 쪽이 다르게 정한다(`docs/log.md`의 2026-12-04 기록) |
+| 20 | 기준선 색인의 분석기 | `standard`. 형태소 분석을 하지 않는 분석기다. dev 질의 「룩셈부르크의 수도는 어디인가?」는 「룩셈부르크의 / 수도는 / 어디인가」로 나뉘었다 | 2026-12-04에 사용자가 정했다(이슈 #4). OpenSearch의 문서가 기본 분석기라고 적은 분석기다. `whitespace` 분석기는 문장 부호가 토큰에 붙어 남았다(`docs/log.md`의 이슈 #4 기록) |
 
 `queries/`의 구조는 다음과 같다. 해당하는 질의문이 생기지 않은 폴더는 만들지 않는다.
 
@@ -163,13 +164,14 @@ MIRACL 한국어:
 
 - 말뭉치는 전체를 쓰지 않고 4.1절 3번의 부분집합을 쓴다. 뽑는 규칙은 코드에, N과 시드는 설정 파일(`corpus/subset.toml`)에 고정한다.
 - 부분집합에서 잰 지표는 공개 순위표의 수치와 비교할 수 없다. README에 그 사실을 적는다.
-- 색인 데이터, 모델 파일, 말뭉치는 프로젝트 폴더(`/mnt/d`, 9p)에 두지 않고 `~/.cache/search-ranking-lab/` 아래에 둔다(4.1절 14번). MIRACL 파일은 2026-12-04에 옮겼다(이슈 #3): train · test의 질의와 train의 정답은 `~/.cache/search-ranking-lab/miracl-ko/`에, 말뭉치(`docs-0.jsonl.gz` ~ `docs-2.jsonl.gz`)는 `~/.cache/search-ranking-lab/miracl-ko-corpus/`에, dev의 질의와 정답은 저장소의 `data/miracl-ko-dev/`에 있다. 기획 때 받은 파일 가운데 아직 옮기지 않은 것은 `2026-12-03-interview-scratchpad/` 아래의 `llm/model/KORMo-10B-sft.Q4_K_M.gguf`, `opensearch/os.tar.gz`와 nori가 설치된 `opensearch/opensearch-3.10.1/`이다. 버린 대안의 파일(`cand/`)은 쓰지 않고, 가상 환경(`llm/venv/`)은 옮기지 않고 새로 만든다.
+- 색인 데이터, 모델 파일, 말뭉치는 프로젝트 폴더(`/mnt/d`, 9p)에 두지 않고 `~/.cache/search-ranking-lab/` 아래에 둔다(4.1절 14번). MIRACL 파일은 2026-12-04에 옮겼다(이슈 #3): train · test의 질의와 train의 정답은 `~/.cache/search-ranking-lab/miracl-ko/`에, 말뭉치(`docs-0.jsonl.gz` ~ `docs-2.jsonl.gz`)는 `~/.cache/search-ranking-lab/miracl-ko-corpus/`에, dev의 질의와 정답은 저장소의 `data/miracl-ko-dev/`에 있다. OpenSearch 배포본(`os.tar.gz`와 nori가 설치된 `opensearch-3.10.1/`)도 2026-12-04에 `~/.cache/search-ranking-lab/opensearch/`로 옮겼고(이슈 #4), 색인 데이터와 로그는 새 폴더 `~/.cache/search-ranking-lab/opensearch-run/`에 둔다. 배포본 안의 `data/`에는 기획 때 만든 시험용 색인이 남아 있으며 쓰지 않는다. 기획 때 받은 파일 가운데 아직 옮기지 않은 것은 `2026-12-03-interview-scratchpad/` 아래의 `llm/model/KORMo-10B-sft.Q4_K_M.gguf`다. 버린 대안의 파일(`cand/`)은 쓰지 않고, 가상 환경(`llm/venv/`)은 옮기지 않고 새로 만든다.
 
 ## 6. 산출물
 
 - `README.md`: 풀려는 문제 → 구조 그림 → 결과 표(기법과 기술별 전후) → 실패 사례(지표가 낮은 질의와 그 원인) → 다시 돌리는 방법 → 한계.
 - `eval/`: 지표 코드와 검사, 실험 설정 파일, 결과 표를 만드는 스크립트.
 - `queries/`: 모든 질의문과 그 색인 문서(4.1절 8번).
+- `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만든다.
 - `corpus/`: 말뭉치 부분집합을 만드는 코드와 검사, 부분집합의 설정 파일(`corpus/subset.toml`: N과 시드). `make subset`으로 실행한다.
 - `data/miracl-ko-dev/`: 저장소 안에 두는 dev 질의와 정답 파일, MIRACL의 출처와 라이선스 표기(4.1절 15 · 17번).
 - `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다.

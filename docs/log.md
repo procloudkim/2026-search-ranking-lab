@@ -293,3 +293,171 @@ $ git check-ignore -v docs-0.jsonl.gz subset/passages.jsonl
 ```
 
 dev의 TSV 파일, 목록 파일, 설정 파일은 이 규칙에 걸리지 않는다(`git check-ignore`가 아무것도 내지 않았다). 이 규칙은 저장소 전체에 적용되므로, 저장소 안에 두는 검색 결과 파일(이슈 #5)의 형식을 JSONL로 정하면 그 파일도 무시된다. 그때는 예외를 추가해야 한다.
+
+### 이슈 #4: OpenSearch 기동과 기준선 색인 (검사 6)
+
+**옮긴 것과 새 데이터 폴더**
+
+- 기획 때 받아 nori 플러그인을 설치해 둔 OpenSearch 3.10.1 배포본을 다시 내려받지 않고 옮겼다: `mv ~/.cache/search-ranking-lab/2026-12-03-interview-scratchpad/opensearch ~/.cache/search-ranking-lab/opensearch`. 함께 있는 `os.tar.gz`의 SHA-256이 옮기기 전과 뒤에 같았다(`21fea77a2802be9b…`).
+- 색인 데이터와 로그는 새 폴더 `~/.cache/search-ranking-lab/opensearch-run/`에 둔다. 배포본 안의 `data/`에는 기동을 확인할 때 만든 시험용 색인이 남아 있지만, 새 폴더로 처음 띄웠을 때 색인 목록이 비어 있었다(`_cat/indices`에 머리말 줄만 나왔다).
+- 서버가 답한 버전은 OpenSearch 3.10.1, Lucene 10.6.0이고, 플러그인 목록에는 `analysis-nori 3.10.1`이 있다.
+
+**띄우고, 상태를 보고, 내리는 명령**
+
+`Makefile`에 세 명령을 두었다. 접속 주소는 `http://127.0.0.1:9200`이고 이 PC 안에서만 열린다.
+
+```
+$ make opensearch-start
+떴다: http://127.0.0.1:9200
+$ make opensearch-status
+{
+  "status" : "green",
+  "number_of_nodes" : 1,
+  "unassigned_shards" : 0
+}
+health status index    pri rep docs.count store.size
+green  open   baseline   1   0     112601     63.5mb
+$ make opensearch-start
+이미 떠 있다: http://127.0.0.1:9200
+$ make opensearch-stop
+내렸다
+$ make opensearch-status
+응답하지 않는다: http://127.0.0.1:9200
+make: *** [Makefile:33: opensearch-status] Error 1
+$ make opensearch-stop
+떠 있지 않다
+```
+
+띄우는 데 10.1초, 내리는 데 1.0초가 걸렸다(`time`의 real 값, 각각 한 번 잰 값). 띄우는 명령은 서버가 응답할 때까지 최대 60초를 기다리고, 그 안에 응답하지 않으면 띄울 때의 출력과 로그의 끝을 보여 주고 실패한다. 배포본의 경로를 없는 폴더로 바꾸어 실행했을 때(`make opensearch-start OPENSEARCH_HOME=/nonexistent`) 60.1초 뒤에 그렇게 끝났다. 서버가 뜨다가 실패하는 경우는 겪지 못해서 확인하지 못했다.
+
+내리는 명령은 코드 검토의 지적을 받아 고쳤다. 처음에는 pid 파일에 적힌 번호를 그대로 끝냈는데, 서버가 비정상으로 끝나 pid 파일이 남고 그 번호를 다른 프로세스가 쓰게 되면 무관한 프로세스를 끝낼 수 있었다. 지금은 그 번호의 프로세스가 OpenSearch인지 확인한 뒤에만 끝낸다. 세 경우를 실제로 만들어 확인했다.
+
+| 경우 | 결과 |
+|---|---|
+| 서버를 내린 뒤, pid 파일에 무관한 프로세스(`tail -f /dev/null`)의 번호를 적었다 | 「떠 있지 않다」로 끝났고 그 프로세스는 살아 있었다 |
+| 서버가 떠 있는데 pid 파일을 잠시 치웠다 | 「pid 파일로 OpenSearch를 찾지 못했는데 … 응답한다. 직접 확인한다.」로 실패했다 |
+| 정상적으로 내렸다 | 「내렸다」로 끝났고 pid 파일이 지워져 있었다 |
+
+**막힌 곳: 띄우는 명령이 끝나지 않았다**
+
+처음에 `bin/opensearch -d`의 출력을 파이프로 받았더니, 서버는 떴는데 명령이 180초가 지나도 끝나지 않았다. 데몬으로 떠 있는 프로세스가 파이프를 붙잡고 있어서 받는 쪽이 끝을 보지 못한 것으로 보인다. `Makefile`에서는 데몬의 출력을 파일(`opensearch-run/start.out`)로 보내게 했고, 그 뒤로는 `make opensearch-start`가 서버가 응답하는 대로 끝난다. 명령을 멈춘 뒤에도 서버는 계속 떠 있었다.
+
+**기준선 색인**
+
+색인 설정과 매핑은 `queries/opensearch/index/baseline.json`에 있고, 코드는 이 파일을 읽어 그대로 보낸다. `make index`는 색인을 지우고 새로 만든 뒤 부분집합을 5,000문단씩 넣는다.
+
+```
+$ make index
+uv run python -m search.index queries/opensearch/index/baseline.json
+색인 baseline: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 6.7초
+```
+
+- **색인에 걸린 시간**: 처음 실행에서 6.7초, 바로 다시 실행했을 때 4.7초였다. 색인을 지우고 만드는 것부터 문단을 모두 넣고 새로 고치는 것까지의 시간이고, 부분집합 파일의 해시를 재는 시간은 들어 있지 않다. 명령 전체는 7.3초가 걸렸다(`time`의 real 값).
+- **문서 수**: 112,601개로 목록 파일(`artifacts/subset.json`)의 부분집합 문단 수와 같다.
+- **다시 색인할 때 새로 만드는지**: 다시 실행하기 전과 뒤에 색인의 uuid가 달랐고(`n__5dIr1…`에서 `YAhs7Nvy…`로), 문서 수는 112,601개 그대로였으며 지워진 문서 수는 0이었다.
+- **서버에서 다시 읽은 설정과 매핑**:
+
+```
+$ curl -s http://127.0.0.1:9200/baseline/_settings | jq -c '.baseline.settings.index | {number_of_shards, number_of_replicas}'
+{"number_of_shards":"1","number_of_replicas":"0"}
+$ curl -s http://127.0.0.1:9200/baseline/_mapping | jq -c '.baseline.mappings'
+{"dynamic":"strict","properties":{"docid":{"type":"keyword"},"text":{"type":"text","analyzer":"standard"},"title":{"type":"text","analyzer":"standard"}}}
+```
+
+`make index`는 실행할 때마다 다음을 확인하고, 틀리면 오류로 멈춘다. 서버가 필요한 확인이어서 `make test`에는 넣지 않았다. 다섯 가지 가운데 앞의 두 가지는 `make index`가 멈추는 것을 실제로 보았다. 나머지 세 가지는 이 세션에서 `make index`가 멈추는 것까지 보지 못했다.
+
+| 확인하는 것 | 실제로 만들어 본 경우 | 결과 |
+|---|---|---|
+| 부분집합 파일의 해시가 목록 파일과 같다 | 목록 파일의 해시를 잠시 다른 값으로 바꾸었다 | 「부분집합 파일의 해시가 artifacts/subset.json과 다르다」로 멈추었다 |
+| 서버가 응답한다 | 서버를 내린 채 실행했다 | 「OpenSearch가 응답하지 않는다」로 멈추었다 |
+| 넣지 못한 문서가 없다 | 임시 색인에 매핑에 없는 필드가 있는 문서를 넣었다 | 서버의 응답에서 `errors`가 `true`였고 실패한 문서의 오류는 `strict_dynamic_mapping_exception`이었다. 응답까지만 보았다 |
+| 색인의 문서 수가 목록 파일과 같다 | 만들어 보지 않았다 | 확인하지 못했다 |
+| 샤드와 복제본의 수가 설정 파일과 같다 | 만들어 보지 않았다 | 확인하지 못했다 |
+
+코드 검토에서는 서버에 보내는 요청을 가짜 응답으로 바꾸어, 뒤의 세 가지(넣지 못한 문서, 문서 수, 샤드와 복제본)에서도 멈추는 것을 확인했다. 이 확인은 저장소의 검사로 남아 있지 않다.
+
+**분석기: `standard`**
+
+형태소 분석을 쓰지 않는 기준선이므로 언어별 처리가 없는 분석기 가운데에서 골랐다. 사용자가 `standard`로 정했다(계획 4.1절 20번). 세 분석기가 dev 질의 하나를 나눈 결과는 다음과 같다.
+
+```
+$ curl -s -H 'Content-Type: application/json' http://127.0.0.1:9200/_analyze -d '{"analyzer":"<분석기>","text":"룩셈부르크의 수도는 어디인가?"}' | jq -c '[.tokens[].token]'
+standard:   ["룩셈부르크의","수도는","어디인가"]
+whitespace: ["룩셈부르크의","수도는","어디인가?"]
+nori:       ["룩셈부르크","수도","어디","이"]
+```
+
+- `standard`는 이 질의를 띄어쓰기에서 나누고 물음표를 버렸다. 조사가 붙은 어절이 그대로 토큰 하나가 되었다. 모든 문장 부호에서 나누는 것은 아니다. `3.14 1,000 example.com 大韓民國 OpenSearch`는 `["3.14","1,000","example.com","大","韓","民","國","opensearch"]`가 되어, 숫자와 주소 안의 문장 부호는 남고 한자는 글자마다 나뉘며 영문은 소문자가 되었다.
+- `whitespace`는 이 질의의 물음표를 토큰에 남겼다. 전체 말뭉치의 첫 문단(부분집합에는 들어 있지 않다)에서는 `"지미"`, `주니어(,`, `1981년)이다.`처럼 따옴표와 괄호, 마침표가 붙은 토큰이 나왔다.
+- `nori`는 형태소 분석기이고 1단계에서 쓴다. 위의 토큰 4개는 `nori` 분석기의 결과다. 계획 5절에 적힌 토큰 7개(룩셈부르크 / 의 / 수도 / 는 / 어디 / 이 / ㄴ가)는 `nori_tokenizer`만 썼을 때 같은 문장에서 다시 나왔다.
+- OpenSearch의 문서는 `standard`를 기본 분석기라고 적는다: "The `standard` analyzer is the built-in default analyzer used for general-purpose full-text search in OpenSearch." (문서 저장소의 `_analyzers/supported-analyzers/standard.md`)
+
+**BM25 매개변수는 기본값이다**
+
+설정 파일에 similarity를 적지 않았다. OpenSearch의 문서는 "OpenSearch uses BM25 as the default similarity for all fields."라고 적는다(`_im-plugin/similarity.md`). 매개변수의 값은 서버에서 확인했다. 「대통령」을 본문에서 찾는 질의의 1위 문단에 `_explain`을 실행한 결과다.
+
+```
+4.1709847 | score(freq=5.0), computed as boost * idf * tf from:
+4.942522 | idf, computed as log(1 + (N - n + 0.5) / (n + 0.5)) from:
+803 | n, number of documents containing term
+112588 | N, total number of documents with field
+0.84389806 | tf, computed as freq / (freq + k1 * (1 - b + b * dl / avgdl)) from:
+5.0 | freq, occurrences of term within document
+1.2 | k1, term saturation parameter
+0.75 | b, length normalization parameter
+29.0 | dl, length of field
+41.767612 | avgdl, average length of field
+```
+
+k1은 1.2, b는 0.75다. N은 112,588로 색인의 문서 수 112,601보다 13 작다. 부분집합 파일에서 본문에 글자나 숫자가 하나도 없는 문단을 세면 13개다(`----`, `]`, `}}`, 폭이 없는 공백 문자 등). 이 문단들에서는 토큰이 나오지 않는다.
+
+**샤드 수와 점수의 관계 (계획 4.1절 16번)**
+
+OpenSearch 문서 저장소(`opensearch-project/documentation-website`)의 원문 파일을 받아 확인했다. 확인한 시점의 `main` 커밋은 `ce66698d6ca4`(2026-12-03)이다.
+
+- 검색 API의 `search_type` 매개변수(`_api-reference/search-apis/search.md`): "Whether OpenSearch should use global term and document frequencies when calculating relevance scores. Valid values are `query_then_fetch` and `dfs_query_then_fetch`. `query_then_fetch` scores documents using local term and document frequencies for the shard. It's usually faster but less accurate. `dfs_query_then_fetch` scores documents using global term and document frequencies across all shards. It's usually slower but more accurate. Default is `query_then_fetch`."
+- 색인 설정(`_install-and-configure/configuring-opensearch/index-settings.md`): "`index.number_of_shards` (Final, integer): The number of primary shards in the index. Default is 1." 그리고 "`index.number_of_replicas` (Dynamic, integer): ... If not set, defaults to `cluster.default_number_of_replicas` (which is `1` by default)."
+
+문서가 말하는 것은 기본 검색 방식이 점수를 샤드 안의 단어 빈도와 문서 빈도로 계산한다는 것이다. 여기서부터는 추론이다. 샤드가 여러 개이면 같은 문단이라도 어느 샤드에 들어갔는지에 따라 빈도가 달라지고, 샤드가 1개이면 샤드 안의 빈도가 곧 색인 전체의 빈도다. 위 `_explain`의 N(112,588)이 색인 전체의 문서 수에 가까운 것은 이 추론과 맞는다. 샤드를 2개로 만들어 점수가 달라지는지 직접 비교하지는 않았다. 복제본의 기본값이 1이므로, 노드 하나에서 색인의 상태가 green이 되도록 설정 파일에 0을 명시했다.
+
+**검사 6: 색인 문서와 실제 파일의 대조**
+
+`search/test_queries_readme.py`가 `queries/README.md`의 표에 적힌 경로와 `queries/` 아래의 실제 파일을 양쪽 방향으로 대조한다. 임시 폴더로 두 방향(적지 않은 파일, 적혀 있지만 없는 파일)을 검사하고, 실제 폴더가 일치하는지도 검사한다. 실제 폴더에 적지 않은 파일을 하나 넣으면 실패하는 것도 확인했다. 대조에서 빼는 것은 맨 위의 `queries/README.md` 하나뿐이다(처음에는 하위 폴더의 `README.md`도 빠졌고, 코드 검토의 지적으로 고쳤다). 이 검사가 읽는 것은 표의 첫 칸에 백틱으로 적은 경로뿐이어서, 같은 파일을 두 번 적거나 표 밖에 적은 경로는 잡지 못한다.
+
+```
+$ echo '{}' > queries/opensearch/index/unlisted.json
+$ uv run pytest search/test_queries_readme.py -q
+E       AssertionError: assert ({'opensearch...json'}, set()) == (set(), set())
+E         At index 0 diff: {'opensearch/index/unlisted.json'} != set()
+1 failed, 2 passed in 1.84s
+$ rm queries/opensearch/index/unlisted.json
+$ uv run pytest search/test_queries_readme.py -q
+3 passed in 0.13s
+```
+
+검사는 실패를 먼저 보고 구현했다. 대조 검사 3개와 bulk 요청 본문 검사 1개는 모두 구현하기 전에 실패했다. 하위 폴더의 `README.md`를 보는 단언은 코드 검토 뒤에 고치면서 함께 넣었다.
+
+**실행한 명령과 출력**
+
+```
+$ make test
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search
+collected 26 items
+
+eval/test_metrics.py .........                                           [ 34%]
+eval/test_public_tool.py .                                               [ 38%]
+corpus/test_data_counts.py ...                                           [ 50%]
+corpus/test_subset.py .........                                          [ 84%]
+search/test_index.py .                                                   [ 88%]
+search/test_queries_readme.py ...                                        [100%]
+
+============================== 26 passed in 1.86s ==============================
+$ make typecheck
+uv run mypy eval corpus search
+Success: no issues found in 12 source files
+```
