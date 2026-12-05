@@ -1,4 +1,6 @@
 # MIRACL에서 받은 파일은 줄바꿈을 포함해 받은 그대로 둔다(data/miracl-ko-dev/README.md의 해시)
 data/miracl-ko-dev/*.tsv -text
-# 검색 결과 파일은 목록 파일의 해시와 대조하므로 줄바꿈을 바꾸지 않는다
+# 검색 결과 파일과 그 입력 파일은 목록 파일의 해시와 대조하므로 줄바꿈을 바꾸지 않는다
 artifacts/runs/*.trec -text
+artifacts/subset.json -text
+queries/opensearch/**/*.json -text

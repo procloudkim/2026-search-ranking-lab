@@ -484,13 +484,13 @@ Success: no issues found in 12 source files
 - `queries/opensearch/search/baseline.json`: 기준선 검색 질의. `contents`를 `match`로 검색해 질의마다 100건을 받고, `sort`로 순서를 BM25 점수의 내림차순, 문단 ID의 오름차순으로 정한다.
 - `search/run.py`와 `make search`: dev 질의 213개를 `_msearch` 요청 하나로 검색해 검색 결과 파일 `artifacts/runs/baseline.trec`과 목록 파일 `artifacts/runs/baseline.json`을 쓴다.
 - `eval/run_file.py`: 검색 결과 파일을 쓰는 `format_run`과 읽는 `read_run`. 이슈 #1에서 미룬 검증(한 질의 안의 중복 문단, 판정에 없는 질의 ID)은 `read_run`이 한다.
-- 검사 세 파일(아래 「검사가 보는 것」), `queries/README.md`의 두 줄, `.gitattributes`의 한 줄(결과 파일의 해시를 목록 파일과 대조하므로 줄바꿈을 바꾸지 않는다).
+- 검사 세 파일(아래 「검사가 보는 것」), `queries/README.md`의 두 줄, `.gitattributes`의 규칙(결과 파일과 그 입력 파일 가운데 저장소 안의 파일은 해시를 목록 파일과 대조하므로 줄바꿈을 바꾸지 않는다. dev 질의 파일에는 이미 같은 규칙이 있다).
 
 **검색할 필드: 공개 기준선의 정의**
 
 Anserini 저장소(`castorini/anserini`)의 원문 파일을 받아 확인했다. 확인한 시점의 `master` 커밋은 `60fd9a071d22`(2026-12-05)이다.
 
-- MIRACL 한국어의 재현 설정(`src/main/resources/reproduce/from-document-collection/configs/miracl-v1.0-ko.yaml`)은 `collection_class: MrTyDiCollection`으로 말뭉치를 읽는다. 색인 옵션은 `-storePositions -storeDocvectors -storeRaw -language ko`이고, 검색 옵션은 `-bm25 -hits 100 -language ko`다.
+- MIRACL 한국어의 재현 문서는 `docs/reproduce/from-document-collection/miracl-v1.0-ko.md`이고, 그 문서가 가리키는 재현 설정(`src/main/resources/reproduce/from-document-collection/configs/miracl-v1.0-ko.yaml`)은 `collection_class: MrTyDiCollection`으로 말뭉치를 읽는다. 색인 옵션은 `-storePositions -storeDocvectors -storeRaw -language ko`이고, 검색 옵션은 `-bm25 -hits 100 -language ko`다.
 - `MrTyDiCollection`(`src/main/java/io/anserini/collection/MrTyDiCollection.java`)의 `contents()`는 제목과 본문을 한 문자열로 합친다: `return fields.get("title") + "\n" + fields.get("text");`
 - 그 문자열을 색인에 넣는 곳은 `DefaultLuceneDocumentGenerator`(`src/main/java/io/anserini/index/generator/DefaultLuceneDocumentGenerator.java`)다: `document.add(new Field(Constants.CONTENTS, contents, fieldType));`. `Constants.CONTENTS`의 값은 `"contents"`다.
 - 같은 설정 파일에 적힌 수치(nDCG@10 0.4533, R@100 0.8579)는 전체 말뭉치(설정 파일의 문서 수 1,486,752)에서 `-language ko`가 정하는 분석기로 잰 값이다. 그 분석기가 무엇인지는 확인하지 않았다. 이 프로젝트의 수치와 비교할 수 없고, 겹치는 것은 필드를 만드는 방법과 질의당 100건이다.
