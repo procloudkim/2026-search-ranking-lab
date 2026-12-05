@@ -1982,3 +1982,210 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 25 source files
 ```
+
+### 이슈 #11: 신뢰구간(paired bootstrap) 코드와 표의 두 칸 (검사 4)
+
+**정한 것 (이 세션, 2026-12-05)**
+
+티켓과 계획이 정하지 않은 값이어서 이 세션이 골랐다. 결과 표에 비교할 줄이 생기기 전에 정했으므로 dev의 차이를 보고 고른 값이 아니다(원칙 6).
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 재표본 수와 시드 | 10,000번, 시드 2026(부분집합의 시드와 같은 값). 두 값은 `eval/bootstrap.py`의 상수 `RESAMPLES`와 `SEED`에만 있다 |
+| 구간을 내는 방법 | 백분위 방법. 재표본 평균 10,000개의 2.5% 분위수와 97.5% 분위수를 `statistics.quantiles`의 `inclusive` 방법(오름차순으로 놓은 값의 (10,000 - 1) × p 위치를 선형 보간)으로 낸다 |
+| 평균 차이 | 질의별 차이 213개의 평균. 재표본 평균의 평균이 아니다. 차이는 그 줄의 값에서 비교하는 줄의 값을 뺀 것이다 |
+| 난수 생성기 | 비교마다 같은 시드로 새로 만든다. 표에 줄이 늘어도 다른 줄의 구간이 바뀌지 않는다 |
+| 하나를 뽑는 방법 | `int(random() × n)`번째. 처음에는 `random.choices`를 썼고, 코드 검토의 지적으로 바꾸었다(아래 「코드 검토에서 고친 것」) |
+| 직전 줄을 적는 곳 | 실험 설정 파일의 `previous`에 비교할 설정 파일의 저장소 안 경로를 적는다. `previous`가 없는 설정 파일이 기준선이고 꼭 하나여야 한다. 이슈 #13의 벡터 줄처럼 직전 줄이 표에서 바로 위의 줄이 아닐 수 있어서, 표의 순서로 정하지 않았다 |
+| 두 칸의 위치 | nDCG@10 칸 바로 뒤. 두 칸은 nDCG@10의 차이다 |
+
+비교 한 번(질의 213개, 재표본 10,000번)에 이 PC에서 0.187초가 걸렸다. 기준선과, 기준선의 질의마다 순위를 뒤집은 결과를 비교해 한 번 잰 값이다. 한 줄마다 비교를 두 번 하므로, 줄이 늘면 `make eval`과 `make test`가 그만큼 길어진다.
+
+```
+$ uv run python -c "
+import time
+from eval.bootstrap import paired_bootstrap
+from eval.test_bootstrap import baseline_and_reversed
+after, before = baseline_and_reversed()
+t = time.perf_counter(); r = paired_bootstrap(after, before); print(r, round(time.perf_counter() - t, 3), '초')
+"
+(0.32337981996502757, 0.2720955073680667, 0.3775124992880476) 0.187 초
+```
+
+**만든 것**
+
+- `eval/bootstrap.py`: `paired_bootstrap(after, before)`가 같은 질의 순서로 놓은 두 줄의 질의별 값에서 (평균 차이, 95% 구간의 하한, 상한)을 낸다.
+- `eval/table.py`: 설정 파일마다 질의별 nDCG@10을 질의 ID 순서로 모으고, 기준선이 아닌 줄마다 직전 줄(`previous`)과 기준선에 대해 `paired_bootstrap`을 부른다. 두 칸의 값은 `rows()`가 계산하므로, 두 프로세스에서 `rows()`의 값을 비교하는 기존 검사(검사 3)가 두 칸의 값도 비교한다. `previous`가 없는 설정 파일이 하나가 아니거나, `previous`가 다른 설정 파일의 경로가 아니면 멈춘다. 칸은 `+0.0123 [+0.0050, +0.0201]`처럼 부호와 소수 넷째 자리로 적고, 0으로 반올림되는 음수는 `+0.0000`으로 적는다. 기준선 줄의 두 칸은 비어 있다.
+- `eval/experiments/baseline.toml`: `previous`가 없는 설정 파일이 기준선이라는 주석을 더했다.
+- `README.md`: 결과 표 아래에 두 칸이 무엇인지 적은 줄을 더했다. 재표본 수는 적지 않고 `eval/bootstrap.py`를 가리킨다.
+- `docs/00-PLAN.md` 6절의 `eval/`: `previous`와 `eval/bootstrap.py`를 더했다.
+
+**실행한 명령과 출력**
+
+OpenSearch를 내린 상태에서 `make eval`을 두 번 실행했다. 두 번 모두 README의 해시가 같았다. 지금 결과 표에는 기준선 한 줄뿐이어서 두 칸이 비어 있다. 값이 든 칸은 이슈 #12의 줄부터 생긴다.
+
+```
+$ make opensearch-status
+응답하지 않는다: http://127.0.0.1:9200
+make: *** [Makefile:54: opensearch-status] Error 1
+$ make eval && sha256sum README.md && make eval > /dev/null && sha256sum README.md
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+4616689216db06e0e664857d1d145801e7e553e1c128f48ef1aff280af67d84c  README.md
+4616689216db06e0e664857d1d145801e7e553e1c128f48ef1aff280af67d84c  README.md
+```
+
+표의 값을 계산하는 동안 연 파일은 이슈 #6의 기록과 같은 세 개다. 두 칸을 계산하는 코드는 파일을 더 읽지 않는다. 다만 지금은 기준선 줄뿐이어서 `paired_bootstrap`이 불리지 않은 상태에서 센 것이다.
+
+```
+$ uv run python -c "from eval.test_table import _rows_in_new_process; print(*_rows_in_new_process(\"1\")[\"events\"], sep=\"\\n\")"
+['open', '<저장소>/data/miracl-ko-dev/qrels.miracl-v1.0-ko-dev.tsv']
+['open', '<저장소>/eval/experiments/baseline.toml']
+['open', '<저장소>/artifacts/runs/baseline.trec']
+```
+
+**검사가 보는 것**
+
+`eval/test_bootstrap.py`(완료 조건 2):
+
+- `test_identical_results_give_zero_difference_and_zero_interval`: 두 줄의 값이 같으면 (0.0, 0.0, 0.0)이다.
+- `test_equal_differences_give_that_value_as_difference_and_both_ends`: 모든 질의의 차이가 0.25이면 (0.25, 0.25, 0.25)다. 0.25는 이진수로 정확히 나타나서 합과 나눗셈과 분위수의 보간에서 오차가 생기지 않으므로 `==`로 비교한다.
+- `test_same_seed_gives_same_values_twice`: 두 번 계산한 값이 같다. 사이에 전역 난수 상태를 바꾼다.
+- `test_two_queries_with_differences_one_and_zero`: 완료 조건에 없는 예제다. 위의 세 검사는 구간의 양 끝을 평균 차이로 내는 잘못된 구현도 통과하므로 넣었다. 질의 두 개의 차이가 1과 0이면 재표본 평균은 0, 0.5, 1이고 확률은 1/4, 1/2, 1/4다. 그래서 2.5% 분위수는 0, 97.5% 분위수는 1이다(손으로 따진 값).
+- `test_real_baseline_against_reversed_rankings`: 기준선의 검색 결과와, 질의마다 그 순위를 뒤집은 결과를 비교한다. 질의가 213개이고, 하한 < 평균 차이 < 상한이다.
+- `test_same_values_in_two_processes_with_different_hash_seeds`(검사 3): 위의 비교를 문자열의 해시 시드가 1과 2인 두 프로세스에서 하고 출력이 같은지 본다.
+
+`eval/test_table.py`(완료 조건 3):
+
+- `test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline`: 임시 폴더를 저장소로 삼아 설정 파일 세 개를 둔다. 기준선(`1-baseline.toml`), 기준선과 같은 검색 결과이고 직전 줄이 셋째 줄인 줄(`2-same.toml`), 순위를 뒤집은 결과이고 직전 줄이 기준선인 줄(`3-reversed.toml`)이다. 머리글과, 줄마다 두 칸의 글자를 본다. 둘째 줄의 직전 줄을 바로 위의 줄이 아닌 셋째 줄로 두어, 표의 순서로 직전 줄을 정하는 구현을 잡는다. 기댓값의 구간 숫자는 구현이 낸 값을 옮긴 것이다. 그 숫자가 맞는지는 `eval/test_bootstrap.py`가 보고, 이 검사는 어느 줄과 비교해 어느 칸에 적는지를 본다.
+- `test_wrong_previous_stops_the_table`: `previous`가 없는 설정 파일이 둘일 때, `previous`가 없는 파일을 가리킬 때, 자기 자신을 가리킬 때 멈춘다.
+- `test_differences_that_round_to_zero_are_written_without_a_minus_sign`: 손으로 만든 줄 하나로, 0으로 반올림되는 음수가 `+0.0000`으로 적히는지 본다.
+
+구현하기 전에 본 실패의 출력이다. 표 검사의 설정 파일은 이때 `baseline.toml`, `reversed.toml`, `same.toml`이었고, 셋째 줄의 직전 줄이 바로 위의 줄이었다. 아래의 일부러 망가뜨린 경우를 생각하다가 그 구성으로는 표의 순서로 정하는 구현을 잡지 못한다는 것을 알고 지금의 구성으로 바꾸었다.
+
+```
+$ uv run pytest eval/test_bootstrap.py -q 2>&1 | grep -E "^E |error"
+E   ModuleNotFoundError: No module named 'eval.bootstrap'
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.19s
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  +|^FAILED|passed|failed" | head -20
+E       AssertionError: assert '| 줄 | 설정 파일 ...MRR@10 | 비고 |' == '| 줄 | 설정 파일 ...MRR@10 | 비고 |'
+E         
+E         - | 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+E         + | 줄 | 설정 파일 | nDCG@10 | Recall@100 | MRR@10 | 비고 |
+E       Failed: DID NOT RAISE SystemExit
+E       Failed: DID NOT RAISE SystemExit
+E       Failed: DID NOT RAISE SystemExit
+FAILED eval/test_table.py::test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+FAILED eval/test_table.py::test_wrong_previous_stops_the_table[two rows without previous]
+FAILED eval/test_table.py::test_wrong_previous_stops_the_table[unknown previous]
+FAILED eval/test_table.py::test_wrong_previous_stops_the_table[previous is itself]
+4 failed, 3 passed in 1.07s
+```
+
+`eval/test_bootstrap.py`의 첫 검사 뒤에 `paired_bootstrap`을 다 썼으므로, 나머지 검사는 처음부터 통과했다. 그래서 구현을 한 군데씩 망가뜨려 `eval/` 검사를 돌리는 스크립트로, 검사가 잘못된 구현을 잡는지 확인했다. 스크립트는 경우마다 파일을 고치고 검사를 돌린 뒤 원래 내용으로 되돌리며, 저장소에 넣지 않았다. 아래는 코드 검토를 반영한 최종 코드에서 실행한 출력이다. 열두 경우를 모두 잡았고, 끝난 뒤 두 파일의 해시가 실행하기 전과 같았다.
+
+```
+$ sha256sum eval/bootstrap.py eval/table.py > <임시 폴더>/before.sha && uv run python <임시 폴더>/mutate.py && sha256sum -c <임시 폴더>/before.sha && uv run pytest eval -q 2>&1 | tail -1
+(구간의 양 끝을 평균 차이로 낸다)
+  test_two_queries_with_differences_one_and_zero
+  test_real_baseline_against_reversed_rankings
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  3 failed, 29 passed in 3.46s
+(시드 없이 난수 생성기를 만든다)
+  test_same_seed_gives_same_values_twice
+  test_same_values_in_two_processes_with_different_hash_seeds
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  3 failed, 29 passed in 3.15s
+(난수 생성기를 모든 비교가 함께 쓴다)
+  test_same_seed_gives_same_values_twice
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  2 failed, 30 passed in 3.40s
+(차이의 부호를 뒤집는다)
+  test_equal_differences_give_that_value_as_difference_and_both_ends
+  test_two_queries_with_differences_one_and_zero
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  3 failed, 29 passed in 3.23s
+(직전 줄 칸에 기준선과의 차이를 넣는다)
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  1 failed, 31 passed in 3.58s
+(previous 대신 바로 위의 줄과 비교한다)
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  1 failed, 31 passed in 3.25s
+(두 칸의 순서를 바꾼다)
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  test_differences_that_round_to_zero_are_written_without_a_minus_sign
+  2 failed, 30 passed in 3.66s
+(기준선이 하나인지 보지 않는다)
+  test_wrong_previous_stops_the_table[two rows without previous]
+  1 failed, 31 passed in 3.20s
+(previous가 있는 설정 파일인지 보지 않는다)
+  test_wrong_previous_stops_the_table[unknown previous]
+  1 failed, 31 passed in 3.44s
+(previous가 자기 자신인지 보지 않는다)
+  test_wrong_previous_stops_the_table[previous is itself]
+  1 failed, 31 passed in 3.52s
+(-0.0을 0.0으로 바꾸지 않는다)
+  test_differences_that_round_to_zero_are_written_without_a_minus_sign
+  1 failed, 31 passed in 3.49s
+(질의별 값을 질의 ID 순서 대신 집합을 도는 순서로 놓는다)
+  test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+  1 failed, 31 passed in 3.20s
+eval/bootstrap.py: OK
+eval/table.py: OK
+32 passed in 3.43s
+```
+
+마지막 경우(집합을 도는 순서)는 한 프로세스 안에서는 두 줄이 같은 순서로 놓여 짝이 맞는다. 그래도 재표본추출은 위치로 뽑으므로 구간이 달라지고, 표 검사에 옮겨 둔 구간 숫자와 맞지 않아 실패했다.
+
+**코드 검토에서 고친 것**
+
+검토의 표준 축과 명세 축을 따로 실행했다. 표준 축은 문서화된 기준을 어긴 곳이 없다고 했고, 명세 축은 구현이 틀려 보이는 곳을 찾지 못했다고 했다. 명세 축은 분위수를 (10,000 - 1) × p 위치에서 직접 보간해 따로 계산한 값이 구현의 값과 끝자리까지 같았다고 적었다. 고친 것은 아래와 같다.
+
+- 재표본추출을 `random.choices` 대신 `int(random() × n)`번째를 고르는 방식으로 바꾸었다(명세 축). Python 3.12 문서(https://docs.python.org/3.12/library/random.html 의 「Notes on Reproducibility」, 이 세션에서 받은 판은 3.12.16)는 판 사이에 바뀌지 않는다고 보장하는 것을 두 가지만 적는다: "If a new seeding method is added, then a backward compatible seeder will be offered." "The generator's `random()` method will continue to produce the same sequence when the compatible seeder is given the same seed." `choices`는 그 앞 문장 "Most of the random module's algorithms and seeding functions are subject to change across Python versions"에 해당한다. CI는 Python의 판을 고정하지 않으므로(`requires-python >=3.12`), 보장된 `random()`만 쓰게 했다. 이 PC(Python 3.12.3)에서는 바꾸기 전과 뒤의 값이 끝자리까지 같았다. 바꾸기 전에 같은 비교를 한 출력은 `(0.32337981996502757, 0.2720955073680667, 0.3775124992880476)`이고, 바꾼 뒤의 출력은 위 「정한 것」의 시간 측정에 있다. 표 검사에 옮겨 둔 구간 숫자도 바꾸기 전과 뒤에 모두 통과했다. 다른 Python 판에서는 실행해 보지 않았다.
+- README에 「10,000번」을 직접 적었던 것을 빼고 `eval/bootstrap.py`를 가리키게 했다. 상수를 바꾸면 README의 숫자가 낡아도 잡을 검사가 없다(두 축 모두 지적). 「백분위 방법」을 더했다(표준 축).
+- `rows()`의 이름 없는 삼중 튜플과 중첩 컴프리헨션을, 설정 파일 경로를 키로 하는 질의별 nDCG@10 사전과 평범한 반복문으로 바꾸었다(표준 축). 형(type) 이름 `Interval`을 `Difference`로, 함수 이름 `_difference`를 `_difference_cell`로 바꾸었다. 평균 차이도 담는 형이고, 차이를 계산하지 않고 칸의 글자를 만드는 함수이기 때문이다.
+- `eval/test_table.py`의 머리말에 이슈 #11과 검사 4를 더했다. 자식 프로세스 코드의 `import *`를 이름을 하나씩 부르는 import로 바꾸었다.
+- 고치지 않은 것: 순위를 뒤집은 결과를 만드는 코드가 두 검사 파일에 따로 있고, 해시 시드를 바꿔 프로세스를 두 번 실행하는 코드가 이슈 #6의 검사와 모양이 같다(표준 축). 검사 파일마다 혼자 읽히게 두었다. `previous`가 서로를 가리키는 순환(가 → 나, 나 → 가)은 거부하지 않는다(표준 축). 존재하는 다른 줄을 잘못 가리키는 실수도 잡을 수 없으므로, 순환만 따로 막지 않았다.
+
+**확인하지 못한 것**
+
+- 실제 결과 표에서 값이 든 두 칸은 아직 없다. 값이 든 칸은 임시 폴더의 설정 파일로 만든 표 검사에서만 보았다. 완료 조건 4의 「두 번 실행해도 두 칸의 값이 같다」는 실제 표에서는 빈 칸끼리 비교한 것이다. 값이 든 칸을 두 프로세스에서 비교한 것은 `paired_bootstrap` 단위의 검사다. 표 단위에서는 표 검사가 이전 프로세스에서 옮겨 적은 구간 숫자를 대조하는 것이 그 역할을 한다. 이슈 #12에서 줄이 생기면 기존의 두 프로세스 검사가 `rows()`의 두 칸 값도 비교한다.
+- 구간이 실제로 95%를 덮는지(포함 확률)는 확인하지 않았다. 다른 구현(예: SciPy의 bootstrap)과 값을 대조하지도 않았다. 확인한 것은 손으로 따질 수 있는 예제와, 명세 축이 직접 보간해 계산한 분위수다.
+- 다른 Python 판에서 같은 값이 나오는지는 실행해 보지 않았다(위의 문서 인용이 근거다).
+- 표의 차이 칸은 반올림하기 전의 값끼리 뺀 것이어서, 표에 적힌 두 nDCG@10을 빼서 얻은 값과 끝자리가 다를 수 있다.
+
+**전체 검사와 타입 검사**
+
+OpenSearch를 띄우지 않은 상태에서, 이 절의 다른 부분을 마지막으로 고친 뒤 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 63 items
+
+eval/test_bootstrap.py ......                                            [  9%]
+eval/test_metrics.py .........                                           [ 23%]
+eval/test_public_tool.py ..                                              [ 26%]
+eval/test_run_file.py .......                                            [ 38%]
+eval/test_table.py ........                                              [ 50%]
+corpus/test_data_counts.py ...                                           [ 55%]
+corpus/test_subset.py .........                                          [ 69%]
+search/test_index.py .                                                   [ 71%]
+search/test_queries_readme.py ...                                        [ 76%]
+search/test_run.py .                                                     [ 77%]
+checks/test_log.py ..                                                    [ 80%]
+checks/test_public_text.py ..........                                    [ 96%]
+embed/test_speed.py ..                                                   [100%]
+
+============================== 63 passed in 3.83s ==============================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 27 source files
+```

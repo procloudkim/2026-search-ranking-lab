@@ -4,6 +4,11 @@
 실험 설정 파일
     eval/experiments/의 TOML 파일 하나가 표의 한 줄이다(계획 원칙 2). 줄은 파일 이름의 순서로 놓는다.
     name은 줄 이름, run은 저장소 안의 검색 결과 파일, note는 비고다(없어도 된다).
+    previous는 이 줄과 비교할 직전 줄, 곧 이 기법을 넣기 직전의 설정 파일의 저장소 안 경로다(계획 4.1절 13번).
+    previous가 없는 설정 파일이 기준선이고, 꼭 하나여야 한다.
+차이의 두 칸
+    직전 줄과의 nDCG@10 차이와 기준선과의 nDCG@10 차이를 질의 단위 paired bootstrap의 95% 구간과 함께 적는다
+    (eval/bootstrap.py, 계획 7절 검사 4). 차이는 이 줄 - 비교하는 줄이다. 기준선 줄의 두 칸은 비어 있다.
 읽는 파일
     실험 설정 파일, 검색 결과 파일, dev 정답, README.md. 모두 저장소 안의 파일이고 OpenSearch에는 묻지 않는다
     (계획 4.1절 12 · 15번).
@@ -13,6 +18,7 @@ import tomllib
 from typing import Any
 
 from corpus.subset import REPO, read_qrels
+from eval.bootstrap import Difference, paired_bootstrap
 from eval.metrics import evaluate
 from eval.run_file import read_run
 
@@ -22,27 +28,61 @@ README = REPO / "README.md"
 START = "<!-- make eval이 이 줄부터 「결과 표 끝」까지 다시 쓴다 -->"
 END = "<!-- 결과 표 끝 -->"
 
-# (실험 설정 파일의 저장소 안 경로, 설정, 세 지표의 평균)
-Row = tuple[str, dict[str, Any], dict[str, float]]
+# (실험 설정 파일의 저장소 안 경로, 설정, 세 지표의 평균, {"previous" · "baseline": nDCG@10 차이와 95% 구간})
+# 기준선 줄의 마지막 칸은 빈 사전이다.
+Row = tuple[str, dict[str, Any], dict[str, float], dict[str, Difference]]
 
 
 def rows() -> list[Row]:
     """실험 설정 파일마다 한 줄을 파일 이름의 순서로 돌려준다."""
     qrels = read_qrels(QRELS)
-    result = []
-    for path in sorted(EXPERIMENTS.glob("*.toml")):
-        config = tomllib.loads(path.read_text(encoding="utf-8"))
-        _, mean = evaluate(qrels, read_run(REPO / config["run"], qrels.keys()))
-        result.append((path.relative_to(REPO).as_posix(), config, mean))
+    measured = []  # (설정 파일의 저장소 안 경로, 설정, 세 지표의 평균)
+    ndcg = {}  # 설정 파일의 저장소 안 경로 → 질의 ID 순서로 놓은 질의별 nDCG@10. 두 줄의 같은 위치가 같은 질의다
+    for file in sorted(EXPERIMENTS.glob("*.toml")):
+        path = file.relative_to(REPO).as_posix()
+        config = tomllib.loads(file.read_text(encoding="utf-8"))
+        per_query, mean = evaluate(qrels, read_run(REPO / config["run"], qrels.keys()))
+        ndcg[path] = [per_query[query]["ndcg@10"] for query in sorted(per_query)]
+        measured.append((path, config, mean))
+    baselines = [path for path, config, _ in measured if "previous" not in config]
+    if len(baselines) != 1:
+        raise SystemExit(f"previous가 없는 설정 파일(기준선)이 하나여야 하는데 {len(baselines)}개다: {baselines}")
+    baseline = baselines[0]
+    result: list[Row] = []
+    for path, config, mean in measured:
+        if path == baseline:
+            result.append((path, config, mean, {}))
+            continue
+        previous = config["previous"]
+        if previous not in ndcg or previous == path:
+            raise SystemExit(f"{path}의 previous가 다른 설정 파일의 저장소 안 경로가 아니다: {previous}")
+        differences = {
+            "previous": paired_bootstrap(ndcg[path], ndcg[previous]),
+            "baseline": paired_bootstrap(ndcg[path], ndcg[baseline]),
+        }
+        result.append((path, config, mean, differences))
     return result
 
 
+def _difference_cell(difference: Difference | None) -> str:
+    if difference is None:
+        return ""
+    # 0으로 반올림되는 음수가 -0.0000으로 나오지 않도록, 반올림한 뒤 0.0을 더해 -0.0을 0.0으로 바꾼다
+    mean, low, high = (f"{round(value, 4) + 0.0:+.4f}" for value in difference)
+    return f"{mean} [{low}, {high}]"
+
+
 def build_table(measured: list[Row]) -> str:
-    lines = ["| 줄 | 설정 파일 | nDCG@10 | Recall@100 | MRR@10 | 비고 |", "|---|---|---|---|---|---|"]
-    for path, config, mean in measured:
+    lines = [
+        "| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] "
+        "| Recall@100 | MRR@10 | 비고 |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for path, config, mean, differences in measured:
         lines.append(
-            f"| {config['name']} | [`{path}`]({path}) | {mean['ndcg@10']:.4f} | {mean['recall@100']:.4f} "
-            f"| {mean['mrr@10']:.4f} | {config.get('note', '')} |"
+            f"| {config['name']} | [`{path}`]({path}) | {mean['ndcg@10']:.4f} "
+            f"| {_difference_cell(differences.get('previous'))} | {_difference_cell(differences.get('baseline'))} "
+            f"| {mean['recall@100']:.4f} | {mean['mrr@10']:.4f} | {config.get('note', '')} |"
         )
     return "\n".join(lines) + "\n"
 

@@ -1,14 +1,19 @@
-"""결과 표(make eval)의 검사: 계획 7절 검사 2 · 3과 이슈 #6의 완료 조건."""
+"""결과 표(make eval)의 검사: 계획 7절 검사 2 · 3 · 4와 이슈 #6 · #11의 완료 조건."""
 
 import json
 import os
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 from typing import Any
 
-from corpus.subset import REPO
-from eval.table import END, EXPERIMENTS, README, START, build_table, rows, with_table
+import pytest
+
+from corpus.subset import REPO, read_qrels
+from eval import table
+from eval.run_file import format_run, read_run
+from eval.table import END, EXPERIMENTS, QRELS, README, START, build_table, rows, with_table
 
 # 새 프로세스에서 표의 값을 계산하고, 계산하는 동안 연 파일과 연결한 주소를 감사 훅으로 모아 함께 낸다.
 # 훅은 모듈을 불러온 뒤에 걸어서, Python과 패키지의 파일을 읽는 것은 세지 않는다.
@@ -57,3 +62,62 @@ def test_table_values_are_the_same_in_two_new_processes_and_read_only_repository
     opened = [REPO / path for event, path in first["events"] if event == "open"]  # 자식의 작업 폴더가 REPO다
     assert opened, "감사 훅이 연 파일을 하나도 세지 않았다"
     assert [path for path in opened if not path.resolve().is_relative_to(REPO)] == []
+
+
+def _experiments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configs: dict[str, str]) -> None:
+    """임시 폴더를 저장소로 삼아 설정 파일을 둔다. 검색 결과 파일은 기준선과, 기준선의 질의마다 순위를 뒤집은 것이다."""
+    run = read_run(REPO / "artifacts" / "runs" / "baseline.trec", read_qrels(QRELS).keys())
+    (tmp_path / "baseline.trec").write_text(format_run(run, "baseline"), encoding="utf-8")
+    reversed_run = {query: ranking[::-1] for query, ranking in run.items()}
+    (tmp_path / "reversed.trec").write_text(format_run(reversed_run, "reversed"), encoding="utf-8")
+    experiments = tmp_path / "eval" / "experiments"
+    experiments.mkdir(parents=True)
+    for name, text in configs.items():
+        (experiments / name).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(table, "REPO", tmp_path)
+    monkeypatch.setattr(table, "EXPERIMENTS", experiments)
+
+
+def test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 둘째 줄의 직전 줄은 바로 위의 줄이 아니라 셋째 줄(뒤집은 결과)이고, 둘째 줄의 검색 결과 파일은 기준선과 같다
+    _experiments(tmp_path, monkeypatch, {
+        "1-baseline.toml": 'name = "기준선"\nrun = "baseline.trec"\n',
+        "2-same.toml": 'name = "같음"\nrun = "baseline.trec"\nprevious = "eval/experiments/3-reversed.toml"\n',
+        "3-reversed.toml": 'name = "뒤집음"\nrun = "reversed.trec"\nprevious = "eval/experiments/1-baseline.toml"\n',
+    })
+    lines = build_table(rows()).splitlines()
+    assert lines[0] == (
+        "| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] "
+        "| Recall@100 | MRR@10 | 비고 |"
+    )
+    assert [line.split(" | ")[3:5] for line in lines[2:]] == [
+        ["", ""],  # 기준선 줄의 두 칸은 비어 있다
+        ["+0.3234 [+0.2721, +0.3775]", "+0.0000 [+0.0000, +0.0000]"],
+        ["-0.3234 [-0.3775, -0.2721]", "-0.3234 [-0.3775, -0.2721]"],
+    ]
+
+
+@pytest.mark.parametrize("configs", [
+    {"a.toml": 'name = "가"\nrun = "baseline.trec"\n', "b.toml": 'name = "나"\nrun = "reversed.trec"\n'},
+    {"a.toml": 'name = "가"\nrun = "baseline.trec"\n',
+     "b.toml": 'name = "나"\nrun = "reversed.trec"\nprevious = "eval/experiments/c.toml"\n'},
+    {"a.toml": 'name = "가"\nrun = "baseline.trec"\n',
+     "b.toml": 'name = "나"\nrun = "reversed.trec"\nprevious = "eval/experiments/b.toml"\n'},
+], ids=["two rows without previous", "unknown previous", "previous is itself"])
+def test_wrong_previous_stops_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configs: dict[str, str]
+) -> None:
+    _experiments(tmp_path, monkeypatch, configs)
+    with pytest.raises(SystemExit):
+        rows()
+
+
+def test_differences_that_round_to_zero_are_written_without_a_minus_sign() -> None:
+    mean = {"ndcg@10": 0.5, "recall@100": 0.5, "mrr@10": 0.5}
+    row = ("eval/experiments/x.toml", {"name": "가"}, mean,
+           {"previous": (-0.00004, -0.0001, 0.00002), "baseline": (-0.0, -0.00004, 0.0)})
+    assert build_table([row]).splitlines()[2].split(" | ")[3:5] == [
+        "+0.0000 [-0.0001, +0.0000]", "+0.0000 [+0.0000, +0.0000]"
+    ]
