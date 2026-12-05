@@ -3070,7 +3070,7 @@ https://github.com/procloudkim/2026-search-ranking-lab/issues/26
 | P4 대조: 모든 질의를 뒤집음 | 기준선의 순위를 질의마다 뒤집는다 | 평균 차이와 95% 구간의 상한이 0보다 작다 | 차이 -0.3234 [-0.3775, -0.2721] |
 | P5 Recall@100만 내림 | 관련 문단이 11 ~ 100위에 있는 질의의 결과를 10위에서 자른다 | Recall@100이 내린 질의의 수 | 84 (nDCG@10은 213개 모두 같음) |
 
-판정 규칙: 탐침 줄의 사실이 `make eval`이 쓴 README의 표에 숫자로 적혀 있고 참값과 같으면 「드러냄」이다. 평균이나 구간에서 개수를 짐작하는 것은 세지 않는다. 참값은 `eval/test_probes.py`가 `evaluate`로 따로 낸다. 판정은 `make eval`과 같은 함수(`eval.table.main`)가 임시 폴더의 README 사본에 쓴 글을 읽으므로, 바꾸기 전의 코드에도 그대로 돌릴 수 있다. P1 ~ P3의 사실이 개수여서 개수 표를 더하면 드러나게 되어 있다는 한계가 있다. 그래서 지금도 드러나는 P4(퇴행 감시)와, 바꾼 뒤에도 놓칠 P5를 함께 두었다. P5는 `xfail(strict=True)`여서 다음 회차가 드러내면 검사가 실패해 표시를 지우게 된다. P4의 사실은 개수가 아니라 부호여서, 칸에서 읽은 평균과 상한이 참값(아래 출력의 -0.3234와 -0.2721)처럼 0보다 작은지 본다.
+판정 규칙: 탐침 줄의 사실이 `make eval`이 쓴 README의 표에 숫자로 적혀 있고 참값과 같으면 「드러냄」이다. 평균이나 구간에서 개수를 짐작하는 것은 세지 않는다. 참값은 `eval/test_probes.py`가 `evaluate`로 따로 낸다. 판정은 `make eval`과 같은 함수(`eval.table.main`)가 임시 폴더의 README 사본에 쓴 글을 읽으므로, 바꾸기 전의 코드에도 그대로 돌릴 수 있다. P1 ~ P3의 사실이 개수여서 개수 표를 더하면 드러나게 되어 있다는 한계가 있다. 그래서 지금도 드러나는 P4(퇴행 감시)와, 바꾼 뒤에도 놓칠 P5를 함께 두었다. P5는 `xfail(strict=True, raises=AssertionError)`여서 다음 회차가 드러내면 검사가 실패해 표시를 지우게 된다. 처음에는 `raises`가 없었고 P5의 판정이 예외로 멈추고 있었다(아래 「P5 판정의 고침」). P4의 사실은 개수가 아니라 부호여서, 칸에서 읽은 평균과 상한이 참값(아래 출력의 -0.3234와 -0.2721)처럼 0보다 작은지 본다.
 
 참값은 아래 스크립트로 냈다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
 
@@ -3099,7 +3099,7 @@ P1의 세 수는 이슈 #12 절의 「질의별 변화」에서 실수가 정확
 
 **자기 평가: 바꾸기 전 값**
 
-`eval/table.py`를 고치기 전에 아래 셋을 받았다. 탐침 검사 파일은 이때 처음 썼고, 그 뒤로 고치지 않았다. 이 순서는 이 세션의 작업 순서이고 출력으로 보일 수는 없다.
+`eval/table.py`를 고치기 전에 아래 셋을 받았다. 탐침 검사 파일은 이때 처음 썼다. 이 순서는 이 세션의 작업 순서이고 출력으로 보일 수는 없다. 그 뒤에 이 파일을 두 번 고쳤고, 고친 파일로도 바꾸기 전의 코드에서 같은 값이 나오는 것을 보였다(아래 「재검토」와 「P5 판정의 고침」).
 
 ```
 $ sed -n '/<!-- make eval이 이 줄부터/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum | tee <임시 폴더>/before-block.sha
@@ -3416,6 +3416,98 @@ checks/test_public_text.py ..........                                    [ 97%]
 embed/test_speed.py ..                                                   [100%]
 
 ======================== 74 passed, 1 xfailed in 22.48s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 28 source files
+```
+
+**P5 판정의 고침 (커밋 53d34d7 뒤)**
+
+커밋한 뒤 advisor(이 세션에서 쓴 검토 도구)가 P5의 판정을 짚었다. 두 번의 검토와 M1 ~ M4가 놓친 것이다. P5의 판정은 참값 사전에서 「Recall@100이 내린 질의」를 찾는데, `_counts`가 돌려주는 사전의 열쇠는 「오른 질의」 「내린 질의」 「같은 질의」뿐이다. 그래서 판정은 출력을 비교하기 전에 `KeyError`로 멈췄고, `raises`가 없는 strict xfail은 어떤 예외든 「예상한 실패」로 받는다. 이대로면 다음 회차가 그 수를 출력에 더해도 P5는 xfail로 남는다. 위의 「다음 회차가 드러내면 검사가 실패한다」는 그때는 틀린 문장이었다.
+
+```
+$ uv run pytest eval/test_probes.py --runxfail -k P5 -q -p no:cacheprovider 2>&1 | grep -E "Error|assert|passed|failed" | head -5
+>       assert judge(_readme_after_make_eval(tmp_path, monkeypatch, make()))
+E   KeyError: 'Recall@100이 내린 질의'
+eval/test_probes.py:120: KeyError
+1 failed, 6 deselected in 1.82s
+```
+
+고친 것은 세 가지다. P5의 판정이 그 칸을 참값의 「내린 질의」(Recall@100 기준)와 비교하게 했고, xfail에 `raises=AssertionError`를 두어 판정이 예외로 멈춘 것을 「놓침」으로 세지 않게 했다. 그리고 판정이 참을 낼 수 있는지 보는 검사를 더했다. 손으로 만든 표에 참값 84가 있으면 참, 83이면 거짓이다. 고친 뒤에는 P5가 단언으로 실패한다(아래 첫 출력은 길어서 앞의 두 줄만 옮겼다).
+
+```
+$ uv run pytest eval/test_probes.py --runxfail -k "P5 and reveals" -q -p no:cacheprovider 2>&1 | grep -E "^E |passed|failed" | head -4
+E       AssertionError: assert False
+E        +  where False = <function <lambda> at 0x752317dc0f40>('# 한국어 검색 순위화 실험실\n\n한국어 문서 검색에 기법을 하나씩 더하면서, …
+```
+
+고친 파일을 바꾸기 전의 커밋(9e4bfa1)에 넣어 다시 돌렸다. 탐침 다섯 개 가운데 P4만 통과해서 바꾸기 전 값(1)은 같다. P1 ~ P3도 예외가 아니라 단언으로 실패했다.
+
+```
+$ git worktree add -q --detach <임시 폴더>/wt-head HEAD~1 && cp eval/test_probes.py <임시 폴더>/wt-head/eval/ && (cd <임시 폴더>/wt-head && git log --oneline -1 && git status --short && grep -c SAME eval/table.py; <저장소>/.venv/bin/python -m pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|ERROR|passed|failed|^E +[A-Za-z]+Error" | grep -v "^FAILED" | sed 's/^\(E *[A-Za-z]*Error\).*/\1/'); git worktree remove --force <임시 폴더>/wt-head; git worktree list
+9e4bfa1 이슈 #12 세션 뒤에 남은 네 결정과 #26 발행, #25 본문 변경을 기록
+?? eval/test_probes.py
+0
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] FAILED [ 12%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] FAILED [ 25%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] FAILED [ 37%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 50%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] XFAIL [ 62%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 75%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [ 87%]
+eval/test_probes.py::test_p5_judge_is_true_only_when_the_output_has_the_true_recall_count PASSED [100%]
+=================================== FAILURES ===================================
+E       AssertionError
+E       AssertionError
+E       AssertionError
+==================== 3 failed, 4 passed, 1 xfailed in 7.61s ====================
+<저장소>  53d34d7 [main]
+```
+
+지금의 코드에서 다시 돌린 탐침 검사다. 드러낸 탐침은 넷으로 같아서, 회차 표의 「1 → 4」는 바뀌지 않는다.
+
+```
+$ uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|passed|failed"
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] PASSED [ 12%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] PASSED [ 25%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] PASSED [ 37%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 50%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] XFAIL [ 62%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 75%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [ 87%]
+eval/test_probes.py::test_p5_judge_is_true_only_when_the_output_has_the_true_recall_count PASSED [100%]
+========================= 7 passed, 1 xfailed in 7.42s =========================
+```
+
+이 고침은 검사 파일만 바꾸었다. `eval/table.py`와 README는 바꾸지 않았으므로 `make eval`의 출력은 다시 받지 않았다. 이 고침은 검토 도구 하나가 짚은 것을 반영했을 뿐이고, 고친 뒤에 표준 축의 재검토는 하지 않았다.
+
+이 절을 고친 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 76 items
+
+eval/test_bootstrap.py ......                                            [  7%]
+eval/test_metrics.py .........                                           [ 19%]
+eval/test_probes.py ....x...                                             [ 30%]
+eval/test_public_tool.py ....                                            [ 35%]
+eval/test_run_file.py .......                                            [ 44%]
+eval/test_table.py .........                                             [ 56%]
+corpus/test_data_counts.py ...                                           [ 60%]
+corpus/test_subset.py .........                                          [ 72%]
+search/test_index.py ..                                                  [ 75%]
+search/test_queries_readme.py ...                                        [ 78%]
+search/test_run.py ..                                                    [ 81%]
+checks/test_log.py ..                                                    [ 84%]
+checks/test_public_text.py ..........                                    [ 97%]
+embed/test_speed.py ..                                                   [100%]
+
+======================== 75 passed, 1 xfailed in 9.87s =========================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 28 source files
 ```

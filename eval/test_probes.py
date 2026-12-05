@@ -140,13 +140,15 @@ PROBES: dict[str, tuple[Callable[[], Run], Callable[[str], bool]]] = {
     "P4 대조: 모든 질의를 뒤집음": (lambda: _reversed(BASELINE), _shows_significant_drop),
     "P5 Recall@100만 내림": (
         cut_at_10,
-        lambda text: _shows_counts(text, _counts(cut_at_10(), "recall@100"), ("Recall@100이 내린 질의",))),
+        lambda text: cell(text, "탐침", "Recall@100이 내린 질의") == str(_counts(cut_at_10(), "recall@100")["내린 질의"])),
 }
 MISSED = {"P5 Recall@100만 내림"}  # 1회차에서 바꾼 뒤에도 놓칠 것으로 정한 탐침. 다음 회차의 목표다
 
 
 @pytest.mark.parametrize("name", [
-    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="1회차가 다루지 않는 변화")) if name in MISSED
+    # raises를 두어, 판정이 예외로 멈춘 것을 「놓침」으로 세지 않는다
+    pytest.param(name, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="1회차가 다루지 않는 변화"))
+    if name in MISSED
     else name
     for name in PROBES
 ])
@@ -174,3 +176,10 @@ def test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column
     assert cell(text, "탐침", "나") == "3"
     assert cell(text, "탐침", "다") is None
     assert cell(text, "없음", "가") is None
+
+
+def test_p5_judge_is_true_only_when_the_output_has_the_true_recall_count() -> None:
+    # P5를 놓친 것이 판정의 실수가 아니라 출력에 그 수가 없어서임을 보인다. 84는 docs/log.md 이슈 #26 절의 참값이다
+    _, judge = PROBES["P5 Recall@100만 내림"]
+    assert judge("| 줄 | Recall@100이 내린 질의 |\n|---|---|\n| 탐침 | 84 |\n")
+    assert not judge("| 줄 | Recall@100이 내린 질의 |\n|---|---|\n| 탐침 | 83 |\n")
