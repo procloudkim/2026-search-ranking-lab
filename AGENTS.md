@@ -15,7 +15,7 @@
 
 ### Issue tracker
 
-이슈는 이 저장소의 GitHub Issues에 두고 `gh` CLI로 다룬다. See `docs/agents/issue-tracker.md`.
+이슈를 읽고 쓸 때는 `docs/agents/issue-tracker.md`의 `gh` 명령을 그대로 쓴다. 이슈는 이 저장소의 GitHub Issues에 있다.
 
 ### Triage labels
 

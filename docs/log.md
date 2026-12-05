@@ -1890,3 +1890,58 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 24 source files
 ```
+
+### 회고: 이슈 #10 세션
+
+이슈 #10 세션의 회고(`/retro`)에서 사용자가 네 가지를 적용하도록 정했다(2026-12-05). 이 표의 세 줄과, 아래 「남은 1단계 티켓의 완료 조건」이다.
+
+| 바꾼 것 | 하는 일 |
+|---|---|
+| `checks/test_log.py` | `docs/log.md`의 `### 이슈 #` 절마다 `$ make test`로 시작하는 줄이 있는지 검사한다. 이슈 #10 절에 마지막 `make test typecheck` 출력이 빠진 것을 코드 검토가 잡았는데, 이슈 #1부터 지켜 온 이 관례가 어디에도 적혀 있지 않았다. 그 출력이 절을 마지막으로 고친 뒤의 것인지는 검사하지 못한다. `CODING_STANDARDS.md`의 머리말과 계획 6절의 `checks/`에 이 검사를 적었다 |
+| `AGENTS.md`, `docs/agents/issue-tracker.md` | 이슈를 읽는 첫 명령(`gh issue view 10`)이 아래 오류로 실패했다. `issue-tracker.md`의 `--json` 형식은 동작한다. 그 문서에 이 실패를 적고, `AGENTS.md`의 안내 줄을 「이슈를 읽고 쓸 때는 그 문서의 명령을 그대로 쓴다」로 바꾸었다 |
+| `docs/00-PLAN.md` | 머리말의 `status: 계획 확정 (기획 인터뷰 완료, 구현 미착수)`을 지웠다. 0단계가 끝난 뒤에도 남아 있었다. 진행 상황은 이슈 목록에 있다 |
+
+```
+$ gh issue view 10
+GraphQL: Projects (classic) is being deprecated in favor of the new Projects experience, see: https://github.blog/changelog/2024-05-23-sunset-notice-projects-classic/. (repository.issue.projectCards)
+```
+
+검사가 빠진 출력을 잡는지 확인했다. 지금의 기록에서 이슈 #10 절의 `$ make test typecheck`를 메모리에서만 지운 글을 검사 함수에 넣었고, 그 절이 나왔다. 절을 `#` 하나짜리 머리글에서도 끊으면 이슈 #9 절의 코드 블록에 있는 Python 주석(`# 임베딩 횟수에 따른 …`)에서 절이 끊겨, 출력이 있는 이슈 #9 절이 잘못 나왔다. 그래서 `##`와 `###`에서만 끊는다. 아래는 손으로 한 번 실행한 확인이고, 저장소에 넣은 것은 `checks/test_log.py`의 두 검사(작은 예제, 실제 기록)다.
+
+```
+$ PYTHONPATH=. uv run python <임시 폴더>/probe.py   # 위의 두 경우를 출력한다. 저장소에 넣지 않았다
+#10 절에서 make test 줄을 지운 기록: ['### 이슈 #10: 확정된 N으로 부분집합과 기준선 다시 산출']
+# 하나짜리 머리글에서도 끊으면: ['### 이슈 #9: CPU 임베딩 시간 측정, 임베딩 모델 선정, N 확정']
+```
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 52 items
+
+eval/test_metrics.py .........                                           [ 17%]
+eval/test_public_tool.py ..                                              [ 21%]
+eval/test_run_file.py .......                                            [ 34%]
+eval/test_table.py ...                                                   [ 40%]
+corpus/test_data_counts.py ...                                           [ 46%]
+corpus/test_subset.py .........                                          [ 63%]
+search/test_index.py .                                                   [ 65%]
+search/test_queries_readme.py ...                                        [ 71%]
+search/test_run.py .                                                     [ 73%]
+checks/test_log.py ..                                                    [ 76%]
+checks/test_public_text.py ..........                                    [ 96%]
+embed/test_speed.py ..                                                   [100%]
+
+============================== 52 passed in 1.53s ==============================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 25 source files
+```

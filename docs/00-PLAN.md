@@ -1,7 +1,6 @@
 ---
 created: 2026-12-03
 updated: 2026-12-05
-status: 계획 확정 (기획 인터뷰 완료, 구현 미착수)
 ---
 
 # 한국어 검색 순위화 실험실: 계획 정본
@@ -182,7 +181,7 @@ MIRACL 한국어:
 - `docs/log.md`: 날짜별로 막힌 곳과 푼 방법, 안 오른 실험, 단계마다 `make rebuild`를 실행한 기록(명령, 걸린 시간, 산출물 해시).
 - 저장해 둔 산출물(4.1절 12번)의 목록 파일: 산출물마다 입력 해시, 모델 이름과 버전, 시드를 적는다. 저장소 안에 두고, 저장소 밖에 두는 임베딩은 해시만 적는다(4.1절 15번).
 - `docs/explain.md`: 단계별 설명(원칙 7). 사용자가 직접 쓴다.
-- `checks/`: 공개 글의 규칙(`AGENTS.md`)을 검사하는 코드와 검사. `make test`가 README와 `docs/`를 검사하고, 이슈의 댓글은 `docs/agents/issue-tracker.md`의 명령으로 검사한다.
+- `checks/`: 공개 글의 규칙(`AGENTS.md`)을 검사하는 코드와 검사, 그리고 `docs/log.md`의 이슈 절마다 `make test`의 출력이 있는지 보는 검사. `make test`가 README와 `docs/`를 검사하고, 이슈의 댓글은 `docs/agents/issue-tracker.md`의 명령으로 검사한다.
 - `.githooks/`: 커밋 전에 `make test`와 `make typecheck`를 실행하고, 커밋 메시지를 `checks/`로 검사하는 훅. 저장소를 내려받은 곳마다 `git config core.hooksPath .githooks`로 한 번 연결한다. `.github/workflows/check.yml`은 첫 push 뒤에 OpenSearch 없이 같은 두 명령을 실행한다.
 - `CODING_STANDARDS.md`: 코드 검토의 표준 축이 읽는 기준. 작업 기록과 계획의 근거 칸을 쓰는 규칙이 있다.
 
