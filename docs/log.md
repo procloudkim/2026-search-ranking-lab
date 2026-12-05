@@ -2144,7 +2144,21 @@ eval/table.py: OK
 
 검토의 표준 축과 명세 축을 따로 실행했다. 표준 축은 문서화된 기준을 어긴 곳이 없다고 했고, 명세 축은 구현이 틀려 보이는 곳을 찾지 못했다고 했다. 명세 축은 분위수를 (10,000 - 1) × p 위치에서 직접 보간해 따로 계산한 값이 구현의 값과 끝자리까지 같았다고 적었다. 고친 것은 아래와 같다.
 
-- 재표본추출을 `random.choices` 대신 `int(random() × n)`번째를 고르는 방식으로 바꾸었다(명세 축). Python 3.12 문서(https://docs.python.org/3.12/library/random.html 의 「Notes on Reproducibility」, 이 세션에서 받은 판은 3.12.16)는 판 사이에 바뀌지 않는다고 보장하는 것을 두 가지만 적는다: "If a new seeding method is added, then a backward compatible seeder will be offered." "The generator's `random()` method will continue to produce the same sequence when the compatible seeder is given the same seed." `choices`는 그 앞 문장 "Most of the random module's algorithms and seeding functions are subject to change across Python versions"에 해당한다. CI는 Python의 판을 고정하지 않으므로(`requires-python >=3.12`), 보장된 `random()`만 쓰게 했다. 이 PC(Python 3.12.3)에서는 바꾸기 전과 뒤의 값이 끝자리까지 같았다. 바꾸기 전에 같은 비교를 한 출력은 `(0.32337981996502757, 0.2720955073680667, 0.3775124992880476)`이고, 바꾼 뒤의 출력은 위 「정한 것」의 시간 측정에 있다. 표 검사에 옮겨 둔 구간 숫자도 바꾸기 전과 뒤에 모두 통과했다. 다른 Python 판에서는 실행해 보지 않았다.
+- 재표본추출을 `random.choices` 대신 `int(random() × n)`번째를 고르는 방식으로 바꾸었다(명세 축). Python 3.12 문서(https://docs.python.org/3.12/library/random.html 의 「Notes on Reproducibility」, 이 세션에서 받은 판은 3.12.16)는 판 사이에 바뀌지 않는다고 보장하는 것을 두 가지만 적는다: "If a new seeding method is added, then a backward compatible seeder will be offered." "The generator's `random()` method will continue to produce the same sequence when the compatible seeder is given the same seed." `choices`는 그 앞 문장 "Most of the random module's algorithms and seeding functions are subject to change across Python versions"에 해당한다. CI는 Python의 판을 고정하지 않으므로, 보장된 `random()`만 쓰게 했다. 저장소에 `.python-version` 파일이 없고, CI 설정에 Python의 판을 정하는 입력이 없으며, `pyproject.toml`은 `requires-python = ">=3.12"`만 적는다.
+
+```
+$ ls -a | grep -c python-version
+0
+$ grep -n "python" .github/workflows/check.yml pyproject.toml
+pyproject.toml:5:requires-python = ">=3.12"
+```
+
+이 PC(Python 3.12.3)에서는 바꾸기 전과 뒤의 값이 끝자리까지 같았다. 아래는 바꾸기 전, `eval/test_bootstrap.py`를 쓴 직후에 같은 비교를 한 출력이다. 바꾼 뒤의 출력은 위 「정한 것」의 시간 측정에 있다. 표 검사에 옮겨 둔 구간 숫자도 바꾸기 전과 뒤에 모두 통과했다. 다른 Python 판에서는 실행해 보지 않았다.
+
+```
+$ uv run python -c "from eval.test_bootstrap import *; print(paired_bootstrap(*baseline_and_reversed()))"
+(0.32337981996502757, 0.2720955073680667, 0.3775124992880476)
+```
 - README에 「10,000번」을 직접 적었던 것을 빼고 `eval/bootstrap.py`를 가리키게 했다. 상수를 바꾸면 README의 숫자가 낡아도 잡을 검사가 없다(두 축 모두 지적). 「백분위 방법」을 더했다(표준 축).
 - `rows()`의 이름 없는 삼중 튜플과 중첩 컴프리헨션을, 설정 파일 경로를 키로 하는 질의별 nDCG@10 사전과 평범한 반복문으로 바꾸었다(표준 축). 형(type) 이름 `Interval`을 `Difference`로, 함수 이름 `_difference`를 `_difference_cell`로 바꾸었다. 평균 차이도 담는 형이고, 차이를 계산하지 않고 칸의 글자를 만드는 함수이기 때문이다.
 - `eval/test_table.py`의 머리말에 이슈 #11과 검사 4를 더했다. 자식 프로세스 코드의 `import *`를 이름을 하나씩 부르는 import로 바꾸었다.
@@ -2185,7 +2199,7 @@ checks/test_log.py ..                                                    [ 80%]
 checks/test_public_text.py ..........                                    [ 96%]
 embed/test_speed.py ..                                                   [100%]
 
-============================== 63 passed in 3.83s ==============================
+============================== 63 passed in 4.19s ==============================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
