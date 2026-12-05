@@ -2879,3 +2879,91 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
+
+### 회고: 이슈 #12 세션
+
+사용자가 이 세션의 회고(`/retro`)를 요청했다. 회고는 여섯 항목을 제안했다: ① 미룬 일의 주인(검토 기준, 「실패 사례」 이슈, `make eval`의 질의별 수), ② 검토 뒤의 출력, ③ 기록용 명령 출력 도구, ④ 검토의 비용, ⑤ `ready-for-agent` 티켓의 검사 지점, ⑥ 임시 스크립트. 사용자는 advisor(이 세션에서 쓴 검토 도구)가 제안한 우선순위로 진행하도록 했고(2026-12-05), 항목마다 고르지는 않았다. 그 우선순위대로 ①의 검토 기준과 ②를 적용했고, 회고 전에 물었던 질의별 분석을 했다. ④는 따로 조치를 제안하지 않았고, 나머지는 「정하지 않은 것」에 두었다.
+
+| 바꾼 것 | 하는 일 |
+|---|---|
+| `CODING_STANDARDS.md`의 「미룬 일의 주인」 | 이 세션은 질의별 분석을 완료 조건 밖이라고 보고 「하지 않은 것」에 적은 뒤 이슈를 닫았다. 그런데 계획 6절이 README에 두기로 한 「실패 사례(지표가 낮은 질의와 그 원인)」를 맡은 이슈가 없었고, 이를 사용자가 질문으로 잡았다. 검토의 명세 축은 이슈 본문만 대조했고 표준 축에는 이 규칙이 없었다. 이제 검토자가, 계획이나 완료 조건이 요구하는 일을 미룬 줄마다 맡은 이슈 번호가 있는지 본다. 도구의 한계처럼 미룬 일이 아닌 줄은 해당하지 않는다 |
+| `CODING_STANDARDS.md`의 「검토 뒤의 출력」 | 계획 9절 4번의 「반영하기 전에 받은 출력을 다시 받는다」는 구현하는 쪽의 절차로만 적혀 있어서, 재검토를 맡은 표준 축이 확인하지 않았다. 이 세션은 색인 · 검색 · 해시 대조의 출력을 다시 받지 않고 커밋했다(2d4ae1a). advisor가 잡은 뒤 1f5cf50에서는 검색을 한 번 다시 실행해 결과 파일과 README의 해시가 바뀌지 않은 것을 보였고, 색인은 다시 만들지 않았다. 이제 검토자도 이것을 본다. 9절 4번은 구현하는 쪽이 읽는 곳이어서 그대로 두었다 |
+| `docs/log.md` 이슈 #12 절의 「질의별 변화」 | 회고 전에 진행할지 물었던 질의별 분석이다. 사용자의 답(「ok」)을 진행하라는 뜻으로 읽었다. 내린 질의 24개 가운데 네 개의 원인을 보았다 |
+
+**정하지 않은 것 (사용자가 정한다)**
+
+- 「실패 사례」를 맡을 이슈: 본문 초안을 저장소 밖에 쓰고 공개 글 검사를 실행했다(아래 출력). 발행하지 않았다(이슈는 사용자가 지시할 때만 발행한다). 새 규칙 「미룬 일의 주인」에 따라, 이슈 #12 절의 「실패 사례」 줄은 사용자가 이슈를 발행할 때까지 주인이 없는 줄로 남는다. 계획 6절의 README 구성 가운데 맡은 이슈가 없는 것은 「구조 그림」과 「실패 사례」다. 「한계」는 이슈 #13이 한 줄을 맡고, 「풀려는 문제」는 README의 첫머리에 한 문장이 있다. 아래는 본문에서 README를 언급하는 이슈를 찾은 명령과 출력이다. 열린 세 이슈의 본문에서 README를 언급하는 줄은 #14 · #16의 지연 시간 표와 #13의 한계 한 줄이었다. 그 줄을 낸 명령의 출력은 길어서 옮기지 않았다. 2단계 이슈(#18 ~ #24)의 본문은 아직 자리표시다(이슈 #10 회고). 이슈 24개 모두의 본문에서 「구조 그림」과 「실패 사례」를 찾았고, 나오는 이슈가 없었다(아래 출력의 마지막 두 명령).
+- 질의별로 오른 · 내린 · 같은 질의의 수를 `make eval`이 결과 표와 함께 내게 하는 것: 이슈 #11에서 정한 표의 형식과 그 검사를 바꾸므로 하지 않았다.
+- 작업 기록에 붙일 명령 출력을 경로를 바꾼 모양으로 내는 작은 도구: 만들지 않았다. 이 세션에서 첫 표준 검토가 지적한 다섯 곳은 명령 없이 쓴 문장이어서, 이 도구로는 막히지 않는다. 경로가 새는 것은 `checks.public_text`가 이미 막는다.
+- `ready-for-agent` 티켓에서 검사 지점을 사용자에게 묻지 않고 정하는 것: `/implement`가 부르는 TDD 스킬(`mattpocock-skills` 1.3.1 플러그인의 `skills/engineering/tdd/SKILL.md`)은 "Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam."라고 적는다. 이 세션은 라벨을 근거로 묻지 않았고 그 사실을 이슈 #12 절에 적었다.
+- 구현을 일부러 망가뜨리는 임시 스크립트: 이슈 #6 · #11에 이어 세 번째로 저장소 밖에 만들었다. 이슈 #11의 회고는 이것을 「제안하지 않은 것」에 두었고, 이 세션도 저장소에 넣지 않았다.
+
+```
+$ gh issue list --state all --limit 60 --json number,title,state,body --jq '.[] | select(.body | test("README")) | "#\(.number) [\(.state)] \(.title)"'
+#16 [OPEN] [1단계] 색인 시간과 질의 지연 시간(p50 · p95)
+#14 [OPEN] [1단계] 임베딩 모델의 ONNX 전후
+#13 [OPEN] [1단계] 임베딩 벡터 검색 한 줄
+#12 [CLOSED] [1단계] nori 키워드 검색 한 줄
+#11 [CLOSED] [1단계] 신뢰구간(paired bootstrap) 코드와 표의 두 칸 (검사 4)
+#10 [CLOSED] [1단계] 확정된 N으로 부분집합과 기준선 다시 산출
+#6 [CLOSED] [0단계] `make eval`과 결과 표의 기준선 한 줄 (검사 2 · 3)
+#4 [CLOSED] [0단계] OpenSearch 기동과 기준선 색인 (검사 6)
+$ gh issue list --state all --limit 60 --json number,body --jq '[.[] | select(.body | test("구조 그림|실패 사례")) | .number]'
+[]
+$ gh issue list --state all --limit 60 --json number --jq length
+24
+$ uv run python -m checks.public_text issue <임시 폴더>/ticket-failure-cases.md && echo "초안 공개 글 검사 통과"
+초안 공개 글 검사 통과
+```
+
+**검토**
+
+이 회고의 변경(이슈 #12 절의 「질의별 변화」를 포함한다)을 표준 축 하나로 한 번 검토했고, 지적한 것을 고쳤다. 주요 지적은 출력 없이 쓴 문장(초안의 공개 글 검사), 1f5cf50이 다시 받은 범위를 넘겨 적은 문장(색인은 다시 만들지 않았다), 원인을 사실처럼 적은 문장(`DISCARD`), 이 절과 이슈 #11 회고를 잘못 옮긴 문장, 새 규칙 두 줄의 모호한 문구였다. 「실패 사례」의 주인이 없다는 지적은 문장으로 고칠 수 없어서 사용자에게 올렸다. 고친 것은 작업 기록과 검토 기준의 문장뿐이어서 다시 받을 출력은 두 절의 마지막 검사 출력이다. 고친 뒤 계획 9절 4번이 정한 재검토는 하지 않았다. advisor가 제안한 순서가 검토를 한 번으로 두었기 때문이다.
+
+**이슈 #11 회고에서 남긴 확인**
+
+이슈 #11의 회고는 허용 규칙이 실제로 적용되었는지 구별하지 못했다고 적고, 「다음 이슈 세션에서 처음으로 확인된다」고 끝맺었다. 이 세션은 `make close-issue`를 앞뒤에 다른 명령 없이 실행했고 거부되지 않았다. 규칙이 적용된 것인지 분류기가 통과시킨 것인지는 이번에도 출력으로 구별하지 못했다.
+
+```
+$ make close-issue
+https://github.com/procloudkim/2026-search-ranking-lab/issues/12
+https://github.com/procloudkim/2026-search-ranking-lab/issues/12#issuecomment-7436760599
+✓ Closed issue #12 ([1단계] nori 키워드 검색 한 줄)
+$ gh issue view 12 --json state,body,comments --jq '.state, ([.body | split("\n")[] | select(startswith("- ["))] | map(.[0:5]) | join(" ")), (.comments | length)'
+CLOSED
+- [x] - [x] - [x] - [x] - [x] - [x]
+1
+```
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 66 items
+
+eval/test_bootstrap.py ......                                            [  9%]
+eval/test_metrics.py .........                                           [ 22%]
+eval/test_public_tool.py ...                                             [ 27%]
+eval/test_run_file.py .......                                            [ 37%]
+eval/test_table.py ........                                              [ 50%]
+corpus/test_data_counts.py ...                                           [ 54%]
+corpus/test_subset.py .........                                          [ 68%]
+search/test_index.py ..                                                  [ 71%]
+search/test_queries_readme.py ...                                        [ 75%]
+search/test_run.py ..                                                    [ 78%]
+checks/test_log.py ..                                                    [ 81%]
+checks/test_public_text.py ..........                                    [ 96%]
+embed/test_speed.py ..                                                   [100%]
+
+============================== 66 passed in 5.25s ==============================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 27 source files
+```
