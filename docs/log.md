@@ -1383,3 +1383,398 @@ real	0m5.650s
 user	0m3.155s
 sys	0m0.704s
 ```
+
+### 이슈 #9: CPU 임베딩 시간 측정, 임베딩 모델 선정, N 확정
+
+**정한 것 (사용자, 2026-12-05)**
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 이슈 #9의 완료 조건 | 이슈 본문의 일곱 줄(후보 표, 고정 표본의 CPU 속도, N별 추정 표, dev 지표로 고르지 않음, k-NN 확인, 별도 의존성 묶음, 기록) |
+| 속도를 잴 후보 | multilingual-e5-small, multilingual-e5-base, bge-m3, KURE-v1 |
+| 임베딩 입력 | 제목 + 줄바꿈 + 본문. 기준선의 `contents` 필드와 같은 텍스트다(계획 4.1절 21번) |
+| ONNX Runtime | 이번에 속도만 잰다. 결과 표의 전후 줄과 지표가 같은지의 비교는 이슈 #14에서 한다 |
+| 임베딩 모델 | `intfloat/multilingual-e5-small`(아래 「추정과 결정」). 계획 4.1절 23번에 옮겼다 |
+| N | 100,000. 0단계의 임시 값 그대로다. 계획 4.1절 3번에 옮겼다 |
+
+**후보 모델**
+
+이 절의 확인은 모두 저장소의 명령이 아니라 손으로 실행한 것이다(2026-12-05). 리비전과 라이선스는 Hugging Face API(`https://huggingface.co/api/models/<모델>`)의 `sha`와 `license:` 태그이고, 차원과 최대 토큰 수는 그 리비전의 `config.json`(`hidden_size`)과 `sentence_bert_config.json`(`max_seq_length`)에서 읽었다.
+
+| 모델 | 리비전 | 라이선스 태그 | 파라미터 수 | 차원 | 최대 토큰 수 | 모델 카드에 적힌 학습 데이터와 MIRACL |
+|---|---|---|---|---|---|---|
+| `intfloat/multilingual-e5-small` | `614241f6` | MIT | 117,654,272 | 384 | 512 | 「Second stage: supervised fine-tuning」 표에 MIRACL(16개 언어, 40k)과 Mr. TyDi(11개 언어, 50k)가 있다 |
+| `intfloat/multilingual-e5-base` | `d1287505` | MIT | 278,044,162 | 768 | 512 | 위와 같은 표에 같은 두 줄이 있다 |
+| `BAAI/bge-m3` | `5617a9f6` | MIT | 567,754,752 | 1024 | 8192 | 카드는 MIRACL을 평가 결과("We update the MIRACL evaluation results of BGE-M3")와 감사의 말("Thanks to the authors of open-sourced datasets, including Miracl, MKQA, NarritiveQA, etc.")에 든다. 학습에 썼다는 문장은 카드에서 찾지 못했다. 논문은 확인하지 못했다 |
+| `nlpai-lab/KURE-v1` | `713cb98d` | MIT | 567,754,752 | 1024 | 8192 | "Finetuned from model: BAAI/bge-m3". 학습 데이터는 "Korean query-document-hard_negative(5) data", "2,000,000 examples"라고만 적혀 있고 출처는 없다. MIRACL(`MIRACLRetrieval`)은 평가 데이터 목록에 있다 |
+
+```
+$ for m in intfloat/multilingual-e5-small intfloat/multilingual-e5-base BAAI/bge-m3 nlpai-lab/KURE-v1; do curl -s "https://huggingface.co/api/models/$m" | jq -c "{id, sha, license: ([.tags[] | select(startswith(\"license:\"))] | join(\",\")), params: .safetensors.total}"; done
+{"id":"intfloat/multilingual-e5-small","sha":"614241f622f53c4eeff9890bdc4f31cfecc418b3","license":"license:mit","params":117654272}
+{"id":"intfloat/multilingual-e5-base","sha":"d128750597153bb5987e10b1c3493a34e5a4502a","license":"license:mit","params":278044162}
+{"id":"BAAI/bge-m3","sha":"5617a9f61b028005a4858fdac845db406aefb181","license":"license:mit","params":null}
+{"id":"nlpai-lab/KURE-v1","sha":"713cb98d202144a8b153da9fe023a4304a7fd097","license":"license:mit","params":567754752}
+$ for m in intfloat/multilingual-e5-small intfloat/multilingual-e5-base BAAI/bge-m3 nlpai-lab/KURE-v1; do r=$(curl -s "https://huggingface.co/api/models/$m" | jq -r .sha); printf '%s ' "$m"; curl -s "https://huggingface.co/$m/raw/$r/config.json" | jq -c '{arch: .architectures, hidden: .hidden_size, max_pos: .max_position_embeddings}' | tr -d '\n'; printf ' '; curl -s "https://huggingface.co/$m/raw/$r/sentence_bert_config.json" | jq -c '{max_seq_length}'; done
+intfloat/multilingual-e5-small {"arch":["BertModel"],"hidden":384,"max_pos":512} {"max_seq_length":512}
+intfloat/multilingual-e5-base {"arch":["XLMRobertaModel"],"hidden":768,"max_pos":514} {"max_seq_length":512}
+BAAI/bge-m3 {"arch":["XLMRobertaModel"],"hidden":1024,"max_pos":8194} {"max_seq_length":8192}
+nlpai-lab/KURE-v1 {"arch":["XLMRobertaModel"],"hidden":1024,"max_pos":8194} {"max_seq_length":8192}
+$ curl -s https://huggingface.co/Alibaba-NLP/gte-multilingual-base/raw/main/config.json | jq -c "{arch: .architectures}"
+{"arch":["GteModel","GteForTokenClassification"]}
+$ f=$(ls ~/.cache/search-ranking-lab/huggingface/hub/models--BAAI--bge-m3/snapshots/9a0624b8*/model.safetensors); python3 -I -c '
+import json, struct, sys, math
+fh = open(sys.argv[1], "rb"); n = struct.unpack("<Q", fh.read(8))[0]; h = json.loads(fh.read(n))
+print("파라미터 수", sum(math.prod(v["shape"]) for k, v in h.items() if k != "__metadata__"))' "$f"
+파라미터 수 567754752
+$ ls ~/.cache/search-ranking-lab/huggingface/hub/models--BAAI--bge-m3/snapshots/
+5617a9f61b028005a4858fdac845db406aefb181
+9a0624b896d81da7492a910ffa53731274b6cf3d
+$ curl -s "https://huggingface.co/api/models/BAAI/bge-m3/refs?include_prs=1" | jq -c ".pullRequests[] | select(.targetCommit | startswith(\"9a0624b8\"))"
+{"name":"130","ref":"refs/pr/130","targetCommit":"9a0624b896d81da7492a910ffa53731274b6cf3d"}
+$ curl -s https://huggingface.co/api/models/BAAI/bge-m3/discussions/130 | jq -c "{num, title, status, isPullRequest, author: .author.name}"
+{"num":130,"title":"Adding `safetensors` variant of this model","status":"open","isPullRequest":true,"author":"SFconvertbot"}
+```
+
+- bge-m3의 파라미터 수는 API가 주지 않아서(`params: null`), 받은 `model.safetensors`의 머리말에서 텐서 크기를 곱해 더했다. 고정한 리비전(`5617a9f6`)에는 `pytorch_model.bin`만 있고, transformers는 그 대신 열린 PR #130(작성자 `SFconvertbot`, 커밋 `9a0624b8`)의 `model.safetensors`를 받아 썼다. 그래서 bge-m3의 PyTorch 측정에 쓴 가중치는 고정한 리비전의 파일이 아니다. 고르지 않은 모델이어서 더 확인하지 않았다.
+- 원격 코드가 필요한 모델은 뺐다. `Alibaba-NLP/gte-multilingual-base`는 `config.json`의 구조가 `GteModel`이어서 transformers에 없는 코드를 받아 실행해야 한다(위 출력의 마지막 줄).
+- 모델 카드에서 인용한 문장과 Mr. TyDi 표는 아래 명령으로 뽑았다. e5 카드는 문단 앞에 `passage: `, 질의 앞에 `query: `를 붙이라고 적는다. bge-m3와 KURE-v1에는 붙이지 않는다.
+
+```
+$ D=<임시 폴더>/dl-cards; for m in intfloat/multilingual-e5-small intfloat/multilingual-e5-base BAAI/bge-m3 nlpai-lab/KURE-v1 Alibaba-NLP/gte-multilingual-base; do curl -sL "https://huggingface.co/$m/raw/main/README.md" -o $D/$(echo $m | tr / _).md; done
+$ grep -E "^\| (Model|multilingual-e5-(small|base)) " <임시 폴더>/dl-cards/intfloat_multilingual-e5-small.md | head -3
+| Model                 | Avg MRR@10 |       | ar   | bn | en | fi | id | ja | ko | ru | sw   | te | th |
+| multilingual-e5-small | 64.4       | | 71.5 | 66.3 | 54.5 | 57.7 | 63.2 | 55.4 | 54.3 | 60.8 | 65.4 | 89.1 | 70.1 |
+| multilingual-e5-base  | 65.9       | | 72.3 | 65.0 | 58.5 | 60.8 | 64.9 | 56.6 | 55.8 | 62.7 | 69.0 | 86.6 | 72.7 |
+$ grep -E "^\*\*Second stage\*\*|^\| \[(MIRACL|Mr. TyDi)\]" <임시 폴더>/dl-cards/intfloat_multilingual-e5-small.md | tr -s " "
+**Second stage**: supervised fine-tuning
+| [Mr. TyDi](https://huggingface.co/datasets/castorini/mr-tydi) | 11 languages | 50k |
+| [MIRACL](https://huggingface.co/datasets/miracl/miracl) | 16 languages | 40k |
+$ grep -o "Each input text should start with[^,]*, even for non-English texts\." <임시 폴더>/dl-cards/intfloat_multilingual-e5-small.md | head -1
+Each input text should start with "query: " or "passage: ", even for non-English texts.
+$ grep -o -i "Thanks to the authors of open-sourced datasets, including Miracl[^.]*\." <임시 폴더>/dl-cards/BAAI_bge-m3.md
+Thanks to the authors of open-sourced datasets, including Miracl, MKQA, NarritiveQA, etc.
+$ grep -E -o "Finetuned from model:\*\* \[[^]]*\]|Korean query-document-hard_negative\(5\) data|- [0-9,]+ examples|\[MIRACLRetrieval\]" <임시 폴더>/dl-cards/nlpai-lab_KURE-v1.md
+Finetuned from model:** [BAAI/bge-m3]
+Korean query-document-hard_negative(5) data
+- 2,000,000 examples
+[MIRACLRetrieval]
+$ grep -E "^\| \[(MIRACL|Mr. TyDi)\]" <임시 폴더>/dl-cards/intfloat_multilingual-e5-base.md | tr -s " "
+| [Mr. TyDi](https://huggingface.co/datasets/castorini/mr-tydi) | 11 languages | 50k |
+| [MIRACL](https://huggingface.co/datasets/miracl/miracl) | 16 languages | 40k |
+$ grep -o "We update the MIRACL evaluation results of BGE-M3" <임시 폴더>/dl-cards/BAAI_bge-m3.md
+We update the MIRACL evaluation results of BGE-M3
+$ grep -c -i "miracl" <임시 폴더>/dl-cards/BAAI_bge-m3.md
+5
+```
+
+- e5 두 모델이 MIRACL로 학습했다는 것은 결과 표의 벡터 줄을 읽을 때 한계로 적어야 한다. README의 한계 문장은 벡터 검색의 줄을 만드는 이슈(#13)에서 쓴다.
+
+**임베딩 의존성 묶음**
+
+torch, sentence-transformers(ONNX Runtime을 쓰는 `onnx` 추가 기능 포함)를 새 묶음 `embed`에 넣었다(`uv add --group embed "sentence-transformers[onnx]" torch`). 기본 묶음(`dev`)이 아니므로 CI의 `make test`와 `make eval`은 이 묶음을 설치하지 않는다. torch는 `pyproject.toml`에 적은 CPU 전용 인덱스(`https://download.pytorch.org/whl/cpu`)에서 받아 `2.15.0+cpu`가 들어왔고, 잠금 파일에 `nvidia-*` 패키지가 없다. 아래 시험 실행(`--dry-run`)은 기본 묶음만 맞추면 `embed` 묶음의 35개 패키지가 빠진다는 것을 보인다. 이 PC의 가상 환경에는 `uv add`가 설치한 채로 남아 있다(`uv run`은 남는 패키지를 지우지 않는다).
+
+```
+$ uv sync --dry-run
+Would use project environment at: .venv
+Resolved 53 packages in 6ms
+Found up-to-date lockfile at: uv.lock
+Would uninstall 35 packages
+ - certifi==2026.11.20
+ - charset-normalizer==3.5.3
+ - cloudpickle==3.1.3
+ - filelock==4.3.3
+...
+$ uv sync --dry-run 2>&1 | grep -c "^ - "
+35
+$ uv sync --dry-run 2>&1 | grep -E "^ - (torch|sentence-transformers|onnxruntime)=="
+ - onnxruntime==1.32.0
+ - sentence-transformers==5.7.0
+ - torch==2.15.0+cpu
+$ grep -c '^name = "nvidia' uv.lock
+0
+```
+
+`make typecheck`(mypy strict)는 `embed` 묶음의 라이브러리를 들여다보지 않게 했다(`pyproject.toml`의 `[[tool.mypy.overrides]]`). 그 라이브러리가 없는 CI와 있는 이 PC에서 같은 결과가 나오게 하려는 것이다. 그래서 `embed/speed.py`가 그 라이브러리를 부르는 부분은 타입 검사를 받지 않는다. CI와 같은 조건(기본 묶음만 설치한 새 가상 환경)에서도 검사와 타입 검사가 통과하는 것을 확인했다. 확인에 쓴 가상 환경은 지웠다.
+
+```
+$ export UV_PROJECT_ENVIRONMENT=~/.cache/search-ranking-lab/tmp-ci-venv   # 기본 묶음만 설치되는 새 가상 환경
+$ uv run python -c "import importlib.util as u; print([m for m in (\"torch\", \"sentence_transformers\", \"onnxruntime\") if u.find_spec(m)])"
+[]
+$ uv run pytest -q
+..................................................                       [100%]
+50 passed in 1.62s
+$ uv run mypy eval corpus search checks embed
+Success: no issues found in 24 source files
+```
+
+**측정 방법**
+
+- `make embed-speed`(`embed/speed.py`)가 `embed/candidates.toml`의 후보를 차례로 잰다.
+- 표본: 부분집합 파일에서 「시드:문단 ID」의 SHA-256이 작은 1,000문단을 고른다(시드 9, `corpus/subset.py`의 `select_passages`와 같은 규칙). 입력은 제목 + 줄바꿈 + 본문이고, e5 두 모델에는 앞에 `passage: `를 붙인다.
+- 조건: 배치 32, 최대 512토큰(모든 모델에 같게 두었다), 스레드 12(PyTorch의 `torch.set_num_threads`, ONNX Runtime의 `intra_op_num_threads`). 이 PC의 물리 코어 수가 12다(계획 5절).
+- 재는 시간: 모델을 불러오는 시간과 첫 배치(예열)는 빼고, 1,000문단 전체를 `encode`하는 시간만 잰다. 잘린 문단은 토큰 수가 512를 넘는 문단의 수다.
+- ONNX Runtime: e5 두 모델은 저장소의 `onnx/model.onnx`(양자화하지 않은 파일)를 썼다. bge-m3와 KURE-v1은 설정 파일에 `onnx = "export"`로 적어, 불러올 때 optimum으로 ONNX를 내보내 썼다(아래 「막힌 곳」). 내보내는 시간은 재지 않았고, 내보낸 파일은 저장하지 않았다.
+- 받은 모델 파일은 `~/.cache/search-ranking-lab/huggingface/`에 모두 12GB다. 고르지 않은 모델의 파일은 아직 지우지 않았다.
+
+```
+$ du -sh ~/.cache/search-ranking-lab/huggingface/hub/models--*
+6.4G	~/.cache/search-ranking-lab/huggingface/hub/models--BAAI--bge-m3
+2.1G	~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-base
+920M	~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-small
+2.2G	~/.cache/search-ranking-lab/huggingface/hub/models--nlpai-lab--KURE-v1
+```
+
+**측정 결과**
+
+이 PC에서 OpenSearch를 내린 채 실행한 출력이다. 추정 줄은 판정된 문단 12,601개 + N을 그 줄의 속도로 임베딩한다고 보고 나눈 값이고, `N=1,474,151`은 말뭉치 전체(1,486,752문단)다.
+
+```
+$ time make embed-speed; echo "종료 코드 $?"
+uv run --group embed python -m embed.speed
+표본 1000문단(시드 9), 배치 32, 최대 512토큰, 스레드 12
+intfloat/multilingual-e5-small torch: 71.1문단/초 (14.1초), 384차원, 잘린 문단 9개
+intfloat/multilingual-e5-small onnx: 105.6문단/초 (9.5초), 384차원, 잘린 문단 9개
+intfloat/multilingual-e5-base torch: 22.9문단/초 (43.7초), 768차원, 잘린 문단 9개
+intfloat/multilingual-e5-base onnx: 40.1문단/초 (25.0초), 768차원, 잘린 문단 9개
+BAAI/bge-m3 torch: 6.7문단/초 (148.2초), 1024차원, 잘린 문단 8개
+BAAI/bge-m3 onnx: 11.5문단/초 (86.8초), 1024차원, 잘린 문단 8개
+nlpai-lab/KURE-v1 torch: 6.7문단/초 (149.8초), 1024차원, 잘린 문단 8개
+nlpai-lab/KURE-v1 onnx: 11.4문단/초 (87.4초), 1024차원, 잘린 문단 8개
+
+추정: (판정된 문단 12,601개 + N)을 위의 속도로 임베딩하는 시간과 벡터 크기
+intfloat/multilingual-e5-small torch N=100,000: 112,601문단, 0.44시간, 벡터 0.17GB
+intfloat/multilingual-e5-small torch N=200,000: 212,601문단, 0.83시간, 벡터 0.33GB
+intfloat/multilingual-e5-small torch N=500,000: 512,601문단, 2.00시간, 벡터 0.79GB
+intfloat/multilingual-e5-small torch N=1,000,000: 1,012,601문단, 3.95시간, 벡터 1.56GB
+intfloat/multilingual-e5-small torch N=1,474,151: 1,486,752문단, 5.81시간, 벡터 2.28GB
+intfloat/multilingual-e5-small onnx N=100,000: 112,601문단, 0.30시간, 벡터 0.17GB
+intfloat/multilingual-e5-small onnx N=200,000: 212,601문단, 0.56시간, 벡터 0.33GB
+intfloat/multilingual-e5-small onnx N=500,000: 512,601문단, 1.35시간, 벡터 0.79GB
+intfloat/multilingual-e5-small onnx N=1,000,000: 1,012,601문단, 2.66시간, 벡터 1.56GB
+intfloat/multilingual-e5-small onnx N=1,474,151: 1,486,752문단, 3.91시간, 벡터 2.28GB
+intfloat/multilingual-e5-base torch N=100,000: 112,601문단, 1.37시간, 벡터 0.35GB
+intfloat/multilingual-e5-base torch N=200,000: 212,601문단, 2.58시간, 벡터 0.65GB
+intfloat/multilingual-e5-base torch N=500,000: 512,601문단, 6.22시간, 벡터 1.57GB
+intfloat/multilingual-e5-base torch N=1,000,000: 1,012,601문단, 12.29시간, 벡터 3.11GB
+intfloat/multilingual-e5-base torch N=1,474,151: 1,486,752문단, 18.05시간, 벡터 4.57GB
+intfloat/multilingual-e5-base onnx N=100,000: 112,601문단, 0.78시간, 벡터 0.35GB
+intfloat/multilingual-e5-base onnx N=200,000: 212,601문단, 1.47시간, 벡터 0.65GB
+intfloat/multilingual-e5-base onnx N=500,000: 512,601문단, 3.55시간, 벡터 1.57GB
+intfloat/multilingual-e5-base onnx N=1,000,000: 1,012,601문단, 7.02시간, 벡터 3.11GB
+intfloat/multilingual-e5-base onnx N=1,474,151: 1,486,752문단, 10.31시간, 벡터 4.57GB
+BAAI/bge-m3 torch N=100,000: 112,601문단, 4.63시간, 벡터 0.46GB
+BAAI/bge-m3 torch N=200,000: 212,601문단, 8.75시간, 벡터 0.87GB
+BAAI/bge-m3 torch N=500,000: 512,601문단, 21.10시간, 벡터 2.10GB
+BAAI/bge-m3 torch N=1,000,000: 1,012,601문단, 41.68시간, 벡터 4.15GB
+BAAI/bge-m3 torch N=1,474,151: 1,486,752문단, 61.19시간, 벡터 6.09GB
+BAAI/bge-m3 onnx N=100,000: 112,601문단, 2.71시간, 벡터 0.46GB
+BAAI/bge-m3 onnx N=200,000: 212,601문단, 5.13시간, 벡터 0.87GB
+BAAI/bge-m3 onnx N=500,000: 512,601문단, 12.36시간, 벡터 2.10GB
+BAAI/bge-m3 onnx N=1,000,000: 1,012,601문단, 24.41시간, 벡터 4.15GB
+BAAI/bge-m3 onnx N=1,474,151: 1,486,752문단, 35.85시간, 벡터 6.09GB
+nlpai-lab/KURE-v1 torch N=100,000: 112,601문단, 4.69시간, 벡터 0.46GB
+nlpai-lab/KURE-v1 torch N=200,000: 212,601문단, 8.85시간, 벡터 0.87GB
+nlpai-lab/KURE-v1 torch N=500,000: 512,601문단, 21.34시간, 벡터 2.10GB
+nlpai-lab/KURE-v1 torch N=1,000,000: 1,012,601문단, 42.15시간, 벡터 4.15GB
+nlpai-lab/KURE-v1 torch N=1,474,151: 1,486,752문단, 61.89시간, 벡터 6.09GB
+nlpai-lab/KURE-v1 onnx N=100,000: 112,601문단, 2.73시간, 벡터 0.46GB
+nlpai-lab/KURE-v1 onnx N=200,000: 212,601문단, 5.16시간, 벡터 0.87GB
+nlpai-lab/KURE-v1 onnx N=500,000: 512,601문단, 12.44시간, 벡터 2.10GB
+nlpai-lab/KURE-v1 onnx N=1,000,000: 1,012,601문단, 24.58시간, 벡터 4.15GB
+nlpai-lab/KURE-v1 onnx N=1,474,151: 1,486,752문단, 36.09시간, 벡터 6.09GB
+real	15m54.057s
+user	112m9.874s
+sys	5m17.049s
+종료 코드 0
+```
+
+속도를 잰 횟수는 조합마다 다르다. e5 두 모델의 네 조합과 bge-m3의 PyTorch는 고치기 전의 첫 실행(아래 「막힌 곳」)에서도 쟀다. 그때 값은 69.1, 110.8, 22.2, 40.9, 6.5문단/초였고, 위 실행과의 차이는 조합마다 2 ~ 5%였다. bge-m3의 ONNX Runtime과 KURE-v1의 두 조합은 위 실행에서 한 번만 쟀다. 표와 계획에 적은 속도는 모두 위 실행(두 번째)의 값이다.
+
+**추정과 결정**
+
+N마다 한 번 임베딩하는 시간(ONNX Runtime, 위 출력의 추정 줄)과, 계획대로 앞으로 몇 번 임베딩하는지를 곱한 합을 보고 사용자가 모델과 N을 정했다. 임베딩 횟수는 추정이다.
+
+- 벡터 줄(이슈 #13)에서 PyTorch로 한 번, ONNX 전후(이슈 #14)에서 ONNX Runtime으로 한 번 임베딩한다.
+- 남은 여덟 단계(1, 2, 4, 8, 6, 5, 7, 3)는 끝날 때마다 `make rebuild`를 한 번 실행하고(계획 3절), 임베딩은 `make rebuild`로 다시 만든다(계획 4.1절 15번).
+- `make rebuild`에서 PyTorch로도 임베딩하는지는 계획을 두 가지로 읽을 수 있다. 읽기 A: 1단계의 PyTorch 줄도 산출물이므로 매번 두 방식으로 만든다(PyTorch 9번, ONNX Runtime 9번). 읽기 B: 「그 뒤의 단계에서는 ONNX Runtime으로 고정한다」(계획 3절)를 따라 PyTorch는 1 · 2단계의 `make rebuild`까지만 쓴다(PyTorch 3번, ONNX Runtime 9번).
+
+```
+$ python3 -I <임시 폴더>/runs.py
+[A: 모든 rebuild에서 두 방식] PyTorch 9번, ONNX Runtime 9번
+  e5-small N=100,000: 약 6.6시간
+  e5-small N=200,000: 약 12.5시간
+  e5-small N=500,000: 약 30.2시간
+  e5-base N=100,000: 약 19.3시간
+  bge-m3 N=100,000: 약 66.5시간
+[B: PyTorch는 1 · 2단계까지] PyTorch 3번, ONNX Runtime 9번
+  e5-small N=100,000: 약 4.0시간
+  e5-small N=200,000: 약 7.5시간
+  e5-small N=500,000: 약 18.1시간
+  e5-base N=100,000: 약 11.1시간
+  bge-m3 N=100,000: 약 38.5시간
+```
+
+`runs.py`의 내용이다.
+
+```python
+# 임베딩 횟수에 따른 CPU 시간의 합(추정). 속도는 두 번째 make embed-speed의 출력이다.
+rates = {"e5-small": (71.1, 105.6), "e5-base": (22.9, 40.1), "bge-m3": (6.7, 11.5)}
+readings = {"A: 모든 rebuild에서 두 방식": (9, 9), "B: PyTorch는 1 · 2단계까지": (3, 9)}
+for name, (torch_runs, onnx_runs) in readings.items():
+    print(f"[{name}] PyTorch {torch_runs}번, ONNX Runtime {onnx_runs}번")
+    for model, n in [("e5-small", 100_000), ("e5-small", 200_000), ("e5-small", 500_000), ("e5-base", 100_000), ("bge-m3", 100_000)]:
+        torch_rate, onnx_rate = rates[model]
+        passages = 12_601 + n
+        hours = (torch_runs * passages / torch_rate + onnx_runs * passages / onnx_rate) / 3600
+        print(f"  {model} N={n:,}: 약 {hours:.1f}시간")
+```
+
+| 모델 | N | 한 번(ONNX Runtime) | 벡터 크기 | 합(읽기 B ~ 읽기 A, 추정) |
+|---|---|---|---|---|
+| e5-small | 100,000 | 0.30시간 | 0.17GB | 약 4.0 ~ 6.6시간 |
+| e5-small | 200,000 | 0.56시간 | 0.33GB | 약 7.5 ~ 12.5시간 |
+| e5-small | 500,000 | 1.35시간 | 0.79GB | 약 18.1 ~ 30.2시간 |
+| e5-small | 1,474,151 (말뭉치 전체) | 3.91시간 | 2.28GB | 계산하지 않았다 |
+| e5-base | 100,000 | 0.78시간 | 0.35GB | 약 11.1 ~ 19.3시간 |
+| bge-m3 | 100,000 | 2.71시간 | 0.46GB | 약 38.5 ~ 66.5시간 |
+
+- 결정할 때 사용자에게 보인 합은 3단계를 빼고 PyTorch와 ONNX Runtime을 8번씩 센 값(e5-small N 100,000 약 6시간, N 500,000 약 27시간, e5-base 약 17시간, bge-m3 약 59시간)이었다. 코드 검토에서 3단계를 빠뜨린 것과 읽기 B를 지적받아 위처럼 고쳤고, 모델과 N 사이의 순서는 바뀌지 않았다.
+- 모델은 dev 지표로 고르지 않았다(원칙 6). 근거는 위의 속도와 벡터 크기, 그리고 모델 카드의 Mr. TyDi 한국어 MRR@10이다. 카드의 「Benchmark Results on Mr. TyDi」 표에서 multilingual-e5-small은 54.3, multilingual-e5-base는 55.8이다. e5 두 모델은 카드의 지도 학습 데이터에 Mr. TyDi와 MIRACL이 모두 있다.
+- 사용자는 multilingual-e5-small과 N = 100,000을 골랐다. N이 0단계의 임시 값과 같으므로 부분집합과 기준선을 다시 만들지 않는다. 이슈 #10에서는 결과 표와 설정 파일의 「임시」 표시를 지운다.
+
+**k-NN 플러그인을 min 배포본에 설치할 수 있는지**
+
+설치는 해 보지 않았고, 문서와 배포처만 손으로 확인했다(2026-12-05). 실제 설치와 기동은 이슈 #13에서 한다.
+
+- OpenSearch 문서의 플러그인 쪽(`https://docs.opensearch.org/latest/install-and-configure/plugins/`)은 min 배포본에 묶음 플러그인이 없고 설치 방법 중 하나로 더할 수 있다고 적는다. 그 묶음 플러그인 표에 k-NN(`opensearch-knn`)이 있다. 설치 방법은 이름, zip 파일, Maven 좌표의 세 가지이고, Maven 좌표 방식은 `bin/opensearch-plugin install <groupId>:<artifactId>:<version>`이다.
+
+```
+$ curl -sL https://docs.opensearch.org/latest/install-and-configure/plugins/ -o <임시 폴더>/dl-docs/plugins.html
+$ python3 -I quote.py <임시 폴더>/dl-docs/plugins.html   # 태그를 지운 본문에서 아래 세 문장으로 시작하는 곳을 잘라 출력한다
+The following plugins are bundled with all OpenSearch distributions except for the minimal distribution. If you are using the minimal distribution, you can add these plugins by using one of the installation methods. Plugin name Re
+There are three ways to install plugins using the opensearch-plugin tool: Install a plugin by name . Install a plugin from a zip file . Install a plugin using Maven coordinates . Installing 
+Installing a plugin using Maven coordinates The opensearch-plugin install tool also allows you to specify Maven coordinates for available artifacts and versions hosted on Maven Central . The tool parses the Maven coordinates you provide and constructs a URL. As a result, the host must be able to connect directly to the Maven Central site. The plugin installation fails if you pass coordinates to a proxy or local repository. Usage bin/opensearch-plugin install <groupId>:<artifactId>:<version> copy Example response Se
+k-NN 줄: k-NN opensearch-knn 1.0.0
+```
+
+`quote.py`는 받은 HTML에서 태그를 지우고 공백을 합친 뒤, 세 문장으로 시작하는 곳과 k-NN 줄을 잘라 출력한다(`<임시 폴더>/quote.py`, 저장소에 넣지 않았다).
+
+- Maven Central에 `org.opensearch.plugin:opensearch-knn`의 `3.10.1.0` 판과 그 zip이 있다. 문서가 핵심 플러그인에 쓰라고 적은 주소 형식(`artifacts.opensearch.org/releases/plugins/<이름>/<판>/<이름>-<판>.zip`)으로는 k-NN의 zip이 없었다(HTTP 403). 같은 형식의 nori zip은 200이었다.
+
+```
+$ for u in https://artifacts.opensearch.org/releases/plugins/opensearch-knn/3.10.1.0/opensearch-knn-3.10.1.0.zip https://artifacts.opensearch.org/releases/plugins/analysis-nori/3.10.1/analysis-nori-3.10.1.zip; do curl -s -o /dev/null -w "%{http_code} $u\n" -I "$u"; done
+403 https://artifacts.opensearch.org/releases/plugins/opensearch-knn/3.10.1.0/opensearch-knn-3.10.1.0.zip
+200 https://artifacts.opensearch.org/releases/plugins/analysis-nori/3.10.1/analysis-nori-3.10.1.zip
+$ curl -s https://repo1.maven.org/maven2/org/opensearch/plugin/opensearch-knn/maven-metadata.xml | grep -o "<version>3\.10[^<]*</version>"
+<version>3.10.0.0</version>
+<version>3.10.1.0</version>
+$ curl -s https://repo1.maven.org/maven2/org/opensearch/plugin/opensearch-knn/3.10.1.0/ | grep -o "href=\"opensearch-knn-3.10.1.0.zip\""
+href="opensearch-knn-3.10.1.0.zip"
+```
+
+- 같은 묶음 플러그인 표에 Learning to Rank(`opensearch-ltr`)와 Neural Search(`neural-search`)도 있다. 4단계와 RRF 결합에서 쓸 수 있는지는 확인하지 못했다.
+
+**검사**
+
+- `embed/test_speed.py`(2개): `estimate`의 계산을 손으로 계산한 값(1초에 10문단, 판정된 문단 12,601개, N 100,000 → 112,601문단, 3.12781시간, 172,955,136바이트)과 대조하고, `sample_texts`가 제목과 본문을 줄바꿈으로 잇고 같은 시드에서 같은 표본을, 다른 시드에서 다른 표본을 고르는지 본다. 모델을 실행하는 `measure`는 검사하지 않았고, 위의 실행 기록이 증거다.
+- 구현하기 전에 본 실패의 출력이다.
+
+```
+$ uv run pytest embed/test_speed.py -q
+E   ModuleNotFoundError: No module named 'embed.speed'
+1 error in 0.20s
+```
+
+**막힌 곳**
+
+처음 실행은 bge-m3의 ONNX Runtime 측정에서 멈추었고, KURE-v1은 재지 못했다. 아래는 그 출력의 처음과 끝이다.
+
+```
+$ time make embed-speed; echo "종료 코드 $?"
+uv run --group embed python -m embed.speed
+표본 1000문단(시드 9), 배치 32, 최대 512토큰, 스레드 12
+intfloat/multilingual-e5-small torch: 69.1문단/초 (14.5초), 384차원, 잘린 문단 9개
+intfloat/multilingual-e5-small onnx: 110.8문단/초 (9.0초), 384차원, 잘린 문단 9개
+intfloat/multilingual-e5-base torch: 22.2문단/초 (45.1초), 768차원, 잘린 문단 9개
+intfloat/multilingual-e5-base onnx: 40.9문단/초 (24.5초), 768차원, 잘린 문단 9개
+BAAI/bge-m3 torch: 6.5문단/초 (153.4초), 1024차원, 잘린 문단 8개
+...
+  File "<저장소>/.venv/lib/python3.12/site-packages/optimum/onnxruntime/modeling.py", line 729, in forward
+    last_hidden_state = model_outputs["last_hidden_state"]
+KeyError: 'last_hidden_state'
+make: *** [Makefile:36: embed-speed] Error 1
+
+real	11m51.986s
+종료 코드 2
+```
+
+bge-m3 저장소의 `onnx/model.onnx`는 풀링까지 한 출력을 낸다. sentence-transformers가 ONNX Runtime으로 모델을 불러올 때는 풀링 전의 출력(`last_hidden_state`)을 기대한다.
+
+```
+$ f=$(ls -d ~/.cache/search-ranking-lab/huggingface/hub/models--BAAI--bge-m3/snapshots/*/onnx/model.onnx) && uv run --group embed python -c "
+import onnxruntime as ort, sys
+s = ort.InferenceSession(sys.argv[1], providers=['CPUExecutionProvider'])
+print('입력', [(i.name, i.shape) for i in s.get_inputs()])
+print('출력', [(o.name, o.shape) for o in s.get_outputs()])
+" "$f"
+입력 [('input_ids', ['batch_size', 'sequence_length']), ('attention_mask', ['batch_size', 'sequence_length'])]
+출력 [('token_embeddings', ['batch_size', 'sequence_length', 1024]), ('sentence_embedding', ['batch_size', 1024])]
+```
+
+그래서 bge-m3와 KURE-v1은 불러올 때 optimum으로 내보내게 바꾸고(`embed/candidates.toml`의 `onnx = "export"`), 처음부터 다시 실행했다(위 「측정 결과」). 두 번째 실행의 오류 출력에는 내보내기에 관한 경고(`TracerWarning`, 내보낸 모델을 저장하라는 안내)와 `torch_dtype`이 낡았다는 경고가 있었고, 실패는 없었다. 두 실행 모두에서 「Token indices sequence length is longer than the specified maximum sequence length」 경고가 되풀이되었다. 잘린 문단을 세려고 자르지 않은 토큰 수를 잴 때 나오는 경고이고, 임베딩은 512토큰에서 자른다.
+
+**코드 검토에서 고친 것**
+
+검토의 표준 축은 `CODING_STANDARDS.md`의 「출력」, 「잰 범위」, 「인용」, 「계획의 근거 칸」을 인용했다.
+
+- 기록: 후보 표와 k-NN 확인과 파일 크기에 명령과 출력을 넣고, 손으로 실행한 확인이라고 밝혔다. 「최대 위치 수」(`max_position_embeddings`, 514와 8194)를 「최대 토큰 수」(`max_seq_length`, 512와 8192)로 바꾸었다. 속도를 잰 횟수를 조합마다 적었다. 임베딩 횟수에서 빠진 3단계를 넣고 읽기 B를 더했다. 추정 표에 벡터 크기와 말뭉치 전체의 줄을 넣었다. CI와 같은 조건의 검사와, 아래의 전체 검사를 넣었다.
+- 계획: 4.1절 3번과 23번의 근거를 위의 값으로 고쳤고(속도를 잰 횟수, 임베딩 횟수, 라이선스는 API의 태그), 3절의 1단계 완료 기준에 N이 그대로여서 다시 계산하지 않는다고 적었다.
+- 코드: `embed/speed.py`에서 실행되지 않는 분기(ONNX 파일이 없는 모델)와 쓰지 않는 결과 키(`threads`)를 지웠다. 판정된 문단의 수와 말뭉치의 문단 수를 상수 대신 `artifacts/subset.json`에서 읽게 했다. `HF_HOME`을 기본값으로만 두지 않고 늘 `~/.cache/search-ranking-lab/huggingface`로 정하게 했다(밖에서 정한 값이 있으면 모델이 저장소 밖의 다른 폴더로 갈 수 있었다). `pyproject.toml`의 주석을 설명하는 묶음 위로 옮겼다.
+- 이 코드 변경은 측정한 뒤의 것이고, 고친 코드로 다시 재지는 않았다. 대신 `measure`를 정해진 값을 돌려주는 함수로 바꾸어 고치기 전과 고친 뒤의 `main`을 실행했고, 출력 51줄이 같았다. 고치기 전의 코드는 임시 폴더에 되살려 실행했다.
+
+```
+$ diff <임시 폴더>/stub_old.txt <임시 폴더>/stub_new.txt && echo "출력이 같다"
+출력이 같다
+$ head -3 <임시 폴더>/stub_new.txt
+표본 1000문단(시드 9), 배치 32, 최대 512토큰, 스레드 12
+intfloat/multilingual-e5-small torch: 7.3문단/초 (137.0초), 384차원, 잘린 문단 1개
+intfloat/multilingual-e5-small onnx: 14.6문단/초 (68.5초), 384차원, 잘린 문단 2개
+```
+
+**확인하지 못한 것과 기록해 둘 것**
+
+- ONNX Runtime과 PyTorch의 벡터가 같은지는 확인하지 못했다. 이슈 #14에서 결과 표의 지표로 비교한다.
+- 속도는 표본 1,000문단으로 한두 번 잰 값이다. 스레드 수와 배치 크기를 바꾸어 보지 않았다.
+- 모델의 검색 품질은 비교하지 않았다. 비교하려면 dev가 아닌 train 질의로 해야 한다(원칙 6).
+- 모델 카드에 적히지 않은 학습 데이터(bge-m3의 논문, KURE-v1의 데이터 출처)는 확인하지 못했다.
+
+**전체 검사와 타입 검사**
+
+OpenSearch가 내려간 상태에서, 이 절을 마지막으로 고친 뒤 실행했다. `embed` 묶음이 설치된 이 PC의 가상 환경에서 실행한 것이고, 그 묶음이 없는 조건은 위 「임베딩 의존성 묶음」에 있다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 50 items
+
+eval/test_metrics.py .........                                           [ 18%]
+eval/test_public_tool.py ..                                              [ 22%]
+eval/test_run_file.py .......                                            [ 36%]
+eval/test_table.py ...                                                   [ 42%]
+corpus/test_data_counts.py ...                                           [ 48%]
+corpus/test_subset.py .........                                          [ 66%]
+search/test_index.py .                                                   [ 68%]
+search/test_queries_readme.py ...                                        [ 74%]
+search/test_run.py .                                                     [ 76%]
+checks/test_public_text.py ..........                                    [ 96%]
+embed/test_speed.py ..                                                   [100%]
+
+============================== 50 passed in 1.45s ==============================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 24 source files
+```

@@ -10,10 +10,16 @@ dependencies = []
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["eval", "corpus", "search", "checks"]
+testpaths = ["eval", "corpus", "search", "checks", "embed"]
 
 [tool.mypy]
 strict = true
+
+# embed 묶음의 라이브러리는 CI에 설치되지 않는다. 설치된 곳에서도 같은 결과가 나오도록 들여다보지 않는다.
+[[tool.mypy.overrides]]
+module = ["torch", "torch.*", "sentence_transformers", "sentence_transformers.*", "onnxruntime", "onnxruntime.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [dependency-groups]
 dev = [
@@ -21,3 +27,17 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
 ]
+# 임베딩 모델을 실행하는 묶음. make eval · make test · CI가 설치하지 않는다(docs/00-PLAN.md 4.1절 15번).
+embed = [
+    "sentence-transformers[onnx]>=5.7.0",
+    "torch>=2.15.0",
+]
+
+# torch는 GPU가 없는 이 PC에 맞게 CPU 전용 휠을 받는다.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

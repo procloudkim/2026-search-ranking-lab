@@ -1,4 +1,4 @@
-.PHONY: test typecheck eval rebuild subset opensearch-start opensearch-status opensearch-stop index search
+.PHONY: test typecheck eval rebuild subset embed-speed opensearch-start opensearch-status opensearch-stop index search
 
 # OpenSearch 배포본과 데이터 폴더는 저장소 밖에 둔다(docs/00-PLAN.md 4.1절 14번).
 OPENSEARCH_HOME := $(HOME)/.cache/search-ranking-lab/opensearch/opensearch-3.10.1
@@ -9,7 +9,7 @@ test:
 	uv run pytest
 
 typecheck:
-	uv run mypy eval corpus search checks
+	uv run mypy eval corpus search checks embed
 
 # 저장소 안의 검색 결과 파일과 dev 정답에서 README의 결과 표를 다시 만든다(docs/00-PLAN.md 4.1절 12번).
 # eval/ 폴더가 있으므로 .PHONY에 넣지 않으면 make가 이 명령을 건너뛴다.
@@ -30,6 +30,10 @@ rebuild: opensearch-start
 
 subset:
 	uv run python -m corpus.subset
+
+# 후보 임베딩 모델의 CPU 속도를 잰다(이슈 #9). torch 등은 embed 묶음에만 있어서 --group embed로 설치한다.
+embed-speed:
+	uv run --group embed python -m embed.speed
 
 # 데몬이 출력 파이프를 붙잡으면 이 명령의 출력을 받는 쪽이 끝나지 않으므로, 데몬의 출력은 파일로 보낸다.
 opensearch-start:
