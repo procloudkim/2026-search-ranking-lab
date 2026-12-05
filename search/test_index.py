@@ -6,7 +6,7 @@ from typing import Any
 
 from corpus.subset import REPO
 from embed.vectors import CONFIG
-from search.index import bulk_body
+from search.index import bulk_body, segment_sizes
 
 
 def test_bulk_body_pairs_each_passage_line_with_an_action_line() -> None:
@@ -46,10 +46,23 @@ def test_vector_files_use_the_model_dimension_and_set_only_the_engine() -> None:
     # 엔진을 적지 않은 색인은 faiss의 네이티브 라이브러리를 찾지 못해 서버가 멈췄다(docs/log.md의 이슈 #13 절).
     dims = tomllib.loads(CONFIG.read_text(encoding="utf-8"))["dims"]
     index = _read_query_json("index", "vector")
-    assert index["settings"]["index"] == {"knn": True, "number_of_shards": 1, "number_of_replicas": 0}
+    # 다시 만들어도 같은 그래프가 되도록 시간에 따라 세그먼트를 만드는 세 가지를 끈다(이슈 #13을 다시 연 뒤):
+    # 자동 새로 고침, 백그라운드 병합(티어마다 세그먼트 100개까지 둔다), translog 크기로 하는 플러시
+    assert index["settings"]["index"] == {
+        "knn": True, "number_of_shards": 1, "number_of_replicas": 0, "refresh_interval": "-1",
+        "merge": {"policy": {"segments_per_tier": 100, "max_merge_at_once": 100}},
+        "translog": {"flush_threshold_size": "10gb"},
+    }
     assert index["mappings"]["properties"]["vector"] == {
         "type": "knn_vector", "dimension": dims, "method": {"name": "hnsw", "engine": "lucene"}
     }
     search, baseline = _read_query_json("search", "vector"), _read_query_json("search", "baseline")
     assert (search["size"], search["sort"], search["_source"]) == (baseline["size"], baseline["sort"], baseline["_source"])
     assert search["query"] == {"knn": {"vector": {"vector": "{{vector}}", "k": baseline["size"]}}}
+
+
+def test_segment_sizes_split_the_documents_into_fixed_chunks() -> None:
+    # 이슈 #13(다시 연 뒤): 벡터 색인은 문서를 이 크기로 나눠 세그먼트의 경계를 클라이언트가 정한다
+    assert segment_sizes(112_601, 10_000) == [10_000] * 11 + [2_601]
+    assert segment_sizes(20_000, 10_000) == [10_000, 10_000]  # 나누어떨어지면 끝에 0이 없다
+    assert segment_sizes(9_999, 10_000) == [9_999]

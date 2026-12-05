@@ -4202,3 +4202,452 @@ embed/test_vectors.py ...                                                [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 30 source files
 ```
+
+### 이슈 #13 (다시 연 뒤): 다시 만들 수 있는 벡터 줄
+
+**정한 것 (사용자, 2026-12-06)**
+
+#13을 닫은 뒤 사용자가 벡터 줄이 다시 만들 때마다 달라지는 기술적 원인을 결정론의 관점에서 물었다. 아래 「원인」과 「실험」을 보고한 뒤, 사용자가 다음을 승인했다.
+
+- push하고 CI를 확인한다. CI가 통과하면 닫을 때 비워 둔 상자를 채운다.
+- #13을 다시 열어, 벡터 색인을 시간에 따라 달라지지 않는 절차로 만들고, 임베딩의 목록 파일을 쓰는 시점에 입력을 대조한다(G1).
+- 색인이 오래되었는지 검색할 때 확인하는 일(G2)은 새 티켓으로 발행해 #15 앞에 둔다: 이슈 #27이다.
+- 이슈 #13에서 부하가 높을 때 잰 임베딩 속도는 쓰지 않는다. 같은 조건(이슈 #9)으로 다시 재는 일은 PyTorch와 ONNX Runtime의 속도를 비교하는 이슈 #14에서, 부하를 기록하고 높으면 버리는 방식으로 한다. 사용자는 측정 조건을 통제하지 않고 「비교하지 않는다」고 적은 것을 잘못으로 지적했다.
+
+**push와 CI**
+
+```
+$ git push -u origin main 2>&1 | tail -4; git ls-remote --heads origin
+To https://github.com/procloudkim/2026-search-ranking-lab.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+0879686404330f240ed561b49b526b2b66aa6e2c	refs/heads/main
+$ gh run view 47544914531 --json conclusion,headSha,url,jobs --jq '"\(.conclusion) \(.headSha[0:7]) \(.url)", (.jobs[] | "\(.name) \(.conclusion)", (.steps[] | "  \(.name): \(.conclusion)"))'
+success 0879686 https://github.com/procloudkim/2026-search-ranking-lab/actions/runs/47544914531
+check success
+  Set up job: success
+  Run actions/checkout@v7: success
+  Run astral-sh/setup-uv@v10.4.2: success
+  Run make test typecheck: success
+  Post Run astral-sh/setup-uv@v10.4.2: success
+  Post Run actions/checkout@v7: success
+  Complete job: success
+$ gh run view 47544914531 --log 2>/dev/null | grep -E "passed|Success: no issues" | sed 's/^[^\t]*\t[^\t]*\t//' | head -3
+2026-12-05T16:56:53.6332598Z ======================== 82 passed, 1 xfailed in 7.15s =========================
+2026-12-05T16:56:56.3893806Z Success: no issues found in 30 source files
+```
+
+CI는 embed 묶음 없이 `make test typecheck`를 통과했다. push하기 전에는 커밋을 저장소 밖에 새로 클론해 embed 묶음 없는 환경에서 같은 명령을 돌렸다.
+
+```
+$ git clone -q <저장소> <임시 폴더>/ci-clone && cd <임시 폴더>/ci-clone && git log --oneline -1 && uv sync -q; .venv/bin/python -c "import torch" 2>&1 | tail -1; make test typecheck 2>&1 | tail -4
+0879686 임베딩 벡터 검색(k-NN 플러그인의 lucene 엔진) 한 줄과 make embed (#13)
+ModuleNotFoundError: No module named 'torch'
+
+======================== 82 passed, 1 xfailed in 9.24s =========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```
+
+**원인: 세그먼트를 나누는 방식이 시간에 따라 달라진다**
+
+벡터 색인은 세그먼트마다 HNSW 그래프를 가진다. 원문과 서버로 확인한 것은 세 가지다.
+
+1. 한 세그먼트 안의 그래프는 고정된 시드로 만들어진다. Lucene `releases/lucene/10.6.0` 태그(커밋 `4ae946e5a9b9`)의 `HnswGraphBuilder.java`가 시드 `randSeed`의 기본값을 42로 두고, 층을 정하는 난수(`SplittableRandom`)를 받은 시드로 만든다. 세그먼트를 쓸 때(`Lucene99HnswVectorsWriter.java`)와 병합할 때(`IncrementalHnswGraphMerger.java`) 모두 이 `randSeed`를 넘긴다(아래 출력). 그래서 같은 벡터를 같은 순서로 넣으면 같은 그래프가 나온다(추론: 원문의 시드에서).
+2. 세그먼트를 병합할 때는 가장 큰 세그먼트의 그래프를 바탕으로 삼고 나머지를 넣는다(같은 태그의 `IncrementalHnswGraphMerger.java`). 그래서 병합한 그래프는 입력 세그먼트에 따라 정해진다(추론: 병합의 원문에서). k-NN 플러그인은 그래프 병합의 스레드 수를 `knn.algo_param.index_thread_qty`로 정하고, 1 이하이면 실행기 없이 한 스레드로 병합한다(k-NN `3.10.1.0` 태그(커밋 `1d314c0173b3`)의 `KNN1040PerFieldKnnVectorsFormat.java`). 이 서버의 값은 기본값 1이다.
+3. 세그먼트의 경계는 시간에 따라 정해진다. 색인의 `refresh_interval`이 1초이고, 병합 스레드가 4개다. 이때 있던 벡터 색인(검토 뒤에 다시 만든 것, nDCG@10 0.6931)은 크기가 고르지 않은 세그먼트 12개였다. 0.6960을 낸 처음 색인의 세그먼트는 보지 못했다.
+
+```
+$ curl -s "$U/_cat/segments/vector?v&h=segment,generation,docs.count,docs.deleted,size,committed,searchable"
+segment generation docs.count docs.deleted   size committed searchable
+_1               1       2890            0  4.4mb true      true
+_d              13      26500            0 40.7mb true      true
+_g              16       1507            0  2.3mb true      true
+_h              17       2804            0  4.2mb true      true
+_o              24       2386            0  3.6mb true      true
+_p              25      24524            0 37.7mb true      true
+_q              26       2389            0  3.6mb true      true
+_r              27       2500            0  3.8mb true      true
+_s              28       2601            0  3.9mb true      true
+_t              29       2899            0  4.4mb true      true
+_u              30       2500            0  3.8mb true      true
+_v              31      39101            0 60.5mb true      true
+$ curl -s "$U/vector/_settings?include_defaults=true" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["vector"]
+flat={}
+def walk(p,o):
+    for k,v in o.items():
+        (walk(p+k+".",v) if isinstance(v,dict) else flat.__setitem__(p+k,v))
+walk("",d["settings"]); walk("",d["defaults"])
+for k in sorted(flat):
+    if any(s in k for s in ("refresh_interval","merge.scheduler","merge.policy.segments_per_tier","merge.policy.max_merge_at_once","translog.flush","knn")): print(k,"=",flat[k])
+'
+index.knn = true
+index.knn.advanced.approximate_threshold = 0
+index.knn.advanced.filtered_exact_search_threshold = -1
+index.knn.algo_param.ef_search = 100
+index.knn.derived_source.enabled = true
+index.knn.disk.vector.shard_level_rescoring_disabled = false
+index.knn.faiss.efficient_filter.disable_exact_search = false
+index.knn.memory_optimized_search = false
+index.knn.remote_index_build.enabled = true
+index.knn.remote_index_build.size.min = 52428800b
+index.merge.policy.max_merge_at_once = 10
+index.merge.policy.segments_per_tier = 10.0
+index.merge.scheduler.auto_throttle = true
+index.merge.scheduler.max_force_merge_mb_per_sec = Infinity
+index.merge.scheduler.max_merge_count = 9
+index.merge.scheduler.max_thread_count = 4
+index.refresh_interval = 1s
+index.store.stats_refresh_interval = 10s
+index.translog.flush_threshold_size = 512mb
+$ curl -s "$U/_cluster/settings?include_defaults=true&filter_path=defaults.knn.algo_param*"
+{"defaults":{"knn":{"algo_param":{"index_thread_qty":"1"}}}}
+```
+
+`$U`는 `http://127.0.0.1:9200`이다. 위 두 출력은 다시 연 뒤의 색인을 만들기 전에 있던 벡터 색인(검토 뒤에 다시 만든 것)에서 받았다. 원문은 아래 주소에서 받아 임시 폴더에 두고, 그 폴더에서 아래 명령을 실행했다.
+
+- `https://raw.githubusercontent.com/apache/lucene/4ae946e5a9b99d1e22c23865c99e561b8dcc9d71/lucene/core/src/java/org/apache/lucene/`의 `util/hnsw/HnswGraphBuilder.java`, `util/hnsw/IncrementalHnswGraphMerger.java`, `codecs/lucene99/Lucene99HnswVectorsWriter.java`(검토 뒤에 받음)
+- `https://raw.githubusercontent.com/opensearch-project/k-NN/1d314c0173b3/`의 `src/main/java/org/opensearch/knn/index/codec/KNN1040Codec/KNN1040PerFieldKnnVectorsFormat.java`, `src/main/java/org/opensearch/knn/index/engine/KNNEngine.java`, `src/main/java/org/opensearch/knn/jni/FaissService.java`, `src/main/java/org/opensearch/knn/jni/KNNLibraryLoader.java`, `scripts/build.sh`
+
+```
+$ grep -n "randSeed\|DEFAULT_RAND_SEED\|SplittableRandom" lucene/HnswGraphBuilder.java
+28:import java.util.SplittableRandom;
+60:  private static final long DEFAULT_RAND_SEED = 42;
+67:  public static long randSeed = DEFAULT_RAND_SEED;
+76:  private final SplittableRandom random;
+206:    this.random = new SplittableRandom(seed);
+594:  private static int getRandomGraphLevel(double ml, SplittableRandom random) {
+$ grep -n "largestGraphReader" lucene/IncrementalHnswGraphMerger.java
+54:  protected GraphReader largestGraphReader;
+141:        && (largestGraphReader == null
+142:            || candidateVectorCount > largestGraphReader.liveVectorCount)) {
+143:      largestGraphReader = graphReader;
+164:    if (largestGraphReader == null) {
+168:    if (!graphReaders.contains(largestGraphReader)) {
+169:      graphReaders.addFirst(largestGraphReader);
+$ grep -n "randSeed" lucene/Lucene99HnswVectorsWriter.java lucene/IncrementalHnswGraphMerger.java
+lucene/Lucene99HnswVectorsWriter.java:807:          HnswGraphBuilder.create(scorerSupplier, M, beamWidth, HnswGraphBuilder.randSeed);
+lucene/IncrementalHnswGraphMerger.java:166:          scorerSupplier, M, beamWidth, HnswGraphBuilder.randSeed, maxOrd);
+lucene/IncrementalHnswGraphMerger.java:188:        HnswGraphBuilder.randSeed,
+$ grep -n "getIndexThreadQty\|mergeThreadCount <= 1\|DEFAULT_MERGE_THREAD_COUNT_AND_EXECUTOR_SERVICE =" knn/KNN1040PerFieldKnnVectorsFormat.java
+49:    private static final Tuple<Integer, ExecutorService> DEFAULT_MERGE_THREAD_COUNT_AND_EXECUTOR_SERVICE = Tuple.tuple(1, null);
+170:        int mergeThreadCount = KNNSettings.getIndexThreadQty();
+183:        if (mergeThreadCount <= 1) {
+```
+
+**faiss 엔진이 동작하지 않은 이유 (원문으로 확인)**
+
+사용자가 faiss가 동작하지 않은 기술적 이유도 물었다. 위 「k-NN 플러그인」 절에서 추론으로 적은 것을 같은 k-NN 태그의 원문으로 확인했다.
+
+- 엔진을 적지 않으면 faiss가 쓰인다: `KNNEngine.java`의 `DEFAULT = FAISS`.
+- faiss 엔진은 C++ 라이브러리를 JNI로 부른다: `FaissService`의 정적 초기화가 `KNNLibraryLoader.loadFaissLibrary()`를 부르고, 그 안에서 `System.loadLibrary`가 `opensearchknn_faiss`를 찾는다. 이 라이브러리가 `java.library.path`에 없으면 `UnsatisfiedLinkError`가 난다.
+- Maven에서 받은 플러그인에 라이브러리가 없는 이유: 배포 스크립트 `scripts/build.sh`의 161번째 줄이 플러그인 zip을 스테이징 저장소(`build/local-staging-repo`)에 내보낸다(162번째 줄은 로컬 Maven 저장소). 그 뒤에 164 ~ 187번째 줄이 `jni/build/release/${libPrefix}*`(168번째 줄의 `libPrefix`는 `libopensearchknn`)을 `lib/`에 담아 zip을 고친다. 스테이징 저장소는 고치기 전의 것이 그대로 `$OUTPUT/maven`으로 복사되고(194 · 195번째 줄), 고친 zip은 `$OUTPUT/plugins`로 복사된다(191 · 192번째 줄). Maven Central의 플러그인이 `$OUTPUT/maven`에서 올라가고 전체 배포본의 플러그인이 `$OUTPUT/plugins`에서 온다는 것은 추론이다(배포 과정과 전체 배포본은 확인하지 않았다). Maven 좌표로 받은 플러그인 폴더에 라이브러리가 없는 것은 위 「k-NN 플러그인」의 출력으로 확인했다.
+
+```
+$ grep -n "DEFAULT =" knn/KNNEngine.java
+65:    public static final KNNEngine DEFAULT = FAISS;
+$ sed -n 34,36p knn/FaissService.java
+    static {
+        KNNLibraryLoader.loadFaissLibrary();
+        initLibrary();
+$ grep -n "System.loadLibrary(name)\|loadLibraryByVariant(KNNConstants.FAISS_JNI_LIBRARY_NAME)" knn/KNNLibraryLoader.java
+63:                    System.loadLibrary(name);
+79:        loadLibraryByVariant(KNNConstants.FAISS_JNI_LIBRARY_NAME);
+$ grep -n "publishPluginZipPublicationToMavenLocal\|# Add lib to zip\|cp -v ./jni/build/release\|zip -ur\|cp -v ${distributions}/\*.zip" knn/build.sh
+162:./gradlew publishPluginZipPublicationToMavenLocal -Dbuild.snapshot=$SNAPSHOT -Dbuild.version_qualifier=$QUALIFIER -Dopensearch.version=$VERSION
+164:# Add lib to zip
+182:cp -v ./jni/build/release/${libPrefix}* $distributions/lib
+187:zip -ur $zipPath lib
+$ grep -n "OUTPUT/plugins" knn/build.sh
+191:mkdir -p $OUTPUT/plugins
+192:cp -v ${distributions}/*.zip $OUTPUT/plugins
+$ grep -n "publishPluginZipPublicationToZipStagingRepository\|libPrefix=\"libopensearchknn\"\|local-staging-repo\|OUTPUT/maven" knn/build.sh   # 검토 뒤에 실행
+161:./gradlew publishPluginZipPublicationToZipStagingRepository -Dopensearch.version=$VERSION -Dbuild.snapshot=$SNAPSHOT -Dbuild.version_qualifier=$QUALIFIER
+168:libPrefix="libopensearchknn"
+194:mkdir -p $OUTPUT/maven/org/opensearch
+195:cp -r ./build/local-staging-repo/org/opensearch/. $OUTPUT/maven/org/opensearch
+```
+
+**실험: 시간 요인을 하나씩 없애기**
+
+임시 색인(`vecexp`)을 조건마다 두 번 만들고, dev 질의 213개로 검색해 결과(질의마다 문단 ID 100개)의 해시를 비교했다. 스크립트는 저장소 밖에 두었고 손으로 실행했다.
+
+| 조건 | 바꾼 것 |
+|---|---|
+| A | 없음(그때의 절차) |
+| B | 자동 새로 고침을 끄고(`refresh_interval` -1) translog 플러시 문턱을 10gb로 올린 뒤, 끝에 한 세그먼트로 병합 |
+| C | B에 더해, 문서 10,000개마다 클라이언트가 새로 고쳐 세그먼트의 경계를 정하고, 색인하는 동안 백그라운드 병합을 막음(`segments_per_tier` · `max_merge_at_once` 100) |
+
+처음에는 A · B만 있는 스크립트를 인자 없이 돌렸다(A · A · B · B를 차례로 실행). 그 뒤 스크립트에 C와 조건을 고르는 인자를 더하고 C만 돌렸다. 아래 스크립트는 C를 더한 뒤의 것이다. A · B를 돌린 처음 스크립트는 남기지 않았고, A · B의 절차는 지금 스크립트의 `chunked=False`인 경우와 같다(추론: 고친 내용에서).
+
+```
+$ cat <임시 폴더>/hnsw_determinism.py
+"""HNSW 벡터 색인이 다시 만들 때마다 같은 검색 결과를 내는지, 조건 A(지금의 절차)와 B(시간 요인을 없앤 절차)로 두 번씩 본다.
+임시 색인 vecexp를 쓰고 끝에 지운다. 저장소에 넣지 않는다."""
+import hashlib
+import itertools
+import json
+import sys
+import time
+
+from corpus.subset import CACHE, REPO
+from embed.vectors import vector_file
+from search.index import VECTOR_BULK_SIZE, bulk_body, request
+from search.run import TOPICS, read_topics
+
+INDEX = "vecexp"
+settings_file = json.loads((REPO / "queries/opensearch/index/vector.json").read_text(encoding="utf-8"))
+search = json.loads((REPO / "queries/opensearch/search/vector.json").read_text(encoding="utf-8"))
+_, passages = vector_file("passages")
+_, queries = vector_file("queries")
+subset = CACHE / "subset" / "passages.jsonl"
+
+
+CHUNK_DOCS = 10_000  # 조건 C: 이 수마다 클라이언트가 새로 고침해 세그먼트의 경계를 정한다
+
+
+def build(deterministic: bool, chunked: bool = False) -> tuple[list[int], list[int], str]:
+    body = json.loads(json.dumps(settings_file))
+    if deterministic:
+        body["settings"]["index"] |= {"refresh_interval": "-1", "translog": {"flush_threshold_size": "10gb"}}
+    if chunked:  # 색인하는 동안 백그라운드 병합이 일어나지 않게 한다
+        body["settings"]["index"] |= {"merge": {"policy": {"segments_per_tier": 100, "max_merge_at_once": 100}}}
+    request("DELETE", f"/{INDEX}?ignore_unavailable=true")
+    request("PUT", f"/{INDEX}", json.dumps(body).encode())
+    with subset.open("rb") as lines:
+        docs = (json.dumps({"docid": json.loads(line)["docid"], "vector": v}).encode() + b"\n"
+                for line, v in zip(lines, passages, strict=True))
+        for number, batch in enumerate(itertools.batched(docs, VECTOR_BULK_SIZE), start=1):
+            assert not request("POST", f"/{INDEX}/_bulk", bulk_body(batch))["errors"]
+            if chunked and number * VECTOR_BULK_SIZE % CHUNK_DOCS == 0:
+                request("POST", f"/{INDEX}/_refresh")
+    request("POST", f"/{INDEX}/_refresh")
+    before = [int(s["docs.count"]) for s in request("GET", f"/_cat/segments/{INDEX}?format=json&h=docs.count")]
+    if deterministic:
+        request("POST", f"/{INDEX}/_forcemerge?max_num_segments=1")
+        request("POST", f"/{INDEX}/_refresh")
+    after = [int(s["docs.count"]) for s in request("GET", f"/_cat/segments/{INDEX}?format=json&h=docs.count")]
+    template = json.dumps(search, separators=(",", ":"))
+    msearch = "".join("{}\n" + template.replace('"{{vector}}"', json.dumps(q)) + "\n" for q in queries)
+    responses = request("POST", f"/{INDEX}/_msearch", msearch.encode())["responses"]
+    ids = [[h["_id"] for h in r["hits"]["hits"]] for r in responses]
+    return before, after, hashlib.sha256(json.dumps(ids).encode()).hexdigest()[:12]
+
+
+runs = {"A": [("A", False, False)] * 2, "B": [("B", True, False)] * 2, "C": [("C", True, True)] * 2}
+for label, deterministic, chunked in [run for name in sys.argv[1:] for run in runs[name]]:
+    started = time.perf_counter()
+    before, after, digest = build(deterministic, chunked)
+    print(f"{label}: 병합 전 세그먼트 {len(before)}개 {sorted(before, reverse=True)} / 검색 때 {len(after)}개, "
+          f"결과 해시 {digest}, {time.perf_counter() - started:.0f}초", flush=True)
+request("DELETE", f"/{INDEX}")
+$ uptime; PYTHONPATH=. uv run python <임시 폴더>/hnsw_determinism.py; uptime   # A · B만 있던 처음 스크립트
+ 01:43:46 up  2:25,  0 user,  load average: 0.37, 0.41, 3.23
+A: 병합 전 세그먼트 12개 [38762, 26215, 24370, 2897, 2888, 2869, 2723, 2616, 2500, 2500, 2261, 2000] / 검색 때 12개, 결과 해시 d8397f7c9267, 51초
+A: 병합 전 세그먼트 12개 [37101, 26495, 26227, 2973, 2527, 2500, 2500, 2500, 2500, 2500, 2413, 2365] / 검색 때 12개, 결과 해시 087653588a66, 50초
+B: 병합 전 세그먼트 3개 [50079, 49971, 12551] / 검색 때 1개, 결과 해시 83c53b94ed65, 78초
+B: 병합 전 세그먼트 3개 [50317, 49971, 12313] / 검색 때 1개, 결과 해시 0080baa0637e, 78초
+ 01:48:08 up  2:29,  0 user,  load average: 1.95, 1.30, 2.90
+$ uptime; PYTHONPATH=. uv run python <임시 폴더>/hnsw_determinism.py C; uptime
+ 01:48:42 up  2:29,  0 user,  load average: 1.56, 1.27, 2.83
+C: 병합 전 세그먼트 12개 [10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 2601] / 검색 때 1개, 결과 해시 621944ebad53, 72초
+C: 병합 전 세그먼트 12개 [10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 2601] / 검색 때 1개, 결과 해시 621944ebad53, 70초
+ 01:51:09 up  2:32,  0 user,  load average: 1.94, 1.62, 2.74
+```
+
+- A: 세그먼트의 크기가 두 번 달랐고, 결과 해시도 달랐다.
+- B: 자동 새로 고침을 꺼도 병합 전 세그먼트가 조금 달랐다(50,079와 50,317). 서버가 메모리 버퍼를 디스크에 쓰는 시점도 시간에 따라 정해진다고 보았다(추론, 서버의 원문은 확인하지 않았다). 그래서 한 세그먼트로 병합한 그래프도 달랐다.
+- C: 두 번 모두 세그먼트가 같았고(10,000 × 11 + 2,601), 결과 해시도 같았다. 두 번은 모두 부하가 낮을 때(1분 부하 평균 2 미만) 돌렸다. 부하가 높을 때도 같은지는 확인하지 못했다.
+
+**이슈 변경**
+
+#13의 본문에서 CI 상자를 채우고, 「다시 연 이유」와 새 완료 조건 다섯 줄, 사용자가 승인한 검사 지점 세 줄을 더한 뒤 다시 열었다. 색인이 오래되었는지 확인하는 일은 이슈 #27로 발행했다. #27은 #13에, #15는 #27에 막힌다.
+
+```
+$ gh issue edit 13 --body-file <임시 폴더>/13-reopen.md && gh issue reopen 13 --comment "$(cat <임시 폴더>/13-reopen-comment.md)" && gh issue view 13 --json state,labels,body --jq '.state, [.labels[].name], ([.body | split("\n")[] | select(startswith("- ["))] | map(.[0:5]) | join(" "))'
+https://github.com/procloudkim/2026-search-ranking-lab/issues/13
+✓ Reopened issue #13 ([1단계] 임베딩 벡터 검색 한 줄)
+OPEN
+["ready-for-agent"]
+- [x] - [x] - [x] - [x] - [x] - [x] - [x] - [ ] - [ ] - [ ] - [ ] - [ ]
+$ uv run python -m checks.public_text issue <임시 폴더>/ticket-index-provenance.md && gh issue create --title "[1단계] 색인이 지금의 입력으로 만들어졌는지 검색할 때 확인" --body-file <임시 폴더>/ticket-index-provenance.md --label needs-triage
+https://github.com/procloudkim/2026-search-ranking-lab/issues/27
+$ for n in 27 15; do gh api $R/issues/$n/dependencies/blocked_by --jq "\"#$n blocked_by: \" + ([.[] | \"\(.number) \(.state)\"] | join(\", \"))"; done
+#27 blocked_by: 13 open
+#15 blocked_by: 12 closed, 14 open, 27 open
+```
+
+`$R`는 `repos/procloudkim/2026-search-ranking-lab`이다. #13의 본문과 댓글은 올리기 전에 공개 글 검사를 통과했다. 검사는 위반이 없으면 아무것도 출력하지 않으므로, 둘 다 통과했을 때만 문장을 내게 이어 붙였다.
+
+```
+$ uv run python -m checks.public_text issue <임시 폴더>/13-reopen.md && uv run python -m checks.public_text issue <임시 폴더>/13-reopen-comment.md && echo "두 글 공개 글 검사 통과"
+두 글 공개 글 검사 통과
+```
+
+**수정**
+
+- `queries/opensearch/index/vector.json`: 색인 설정에 `refresh_interval` -1, 병합 정책(`segments_per_tier` · `max_merge_at_once` 100), translog 플러시 문턱 10gb를 더했다. 실험의 조건 C와 같은 값이다.
+- `search/index.py`: 벡터 색인이면 문서를 `SEGMENT_DOCS`(10,000)개씩 넣고 그때마다 새로 고친다. 다 넣은 뒤 세그먼트의 크기를 `segment_sizes`로 낸 기대값과 대조하고, 다르면 멈춘다. 같으면 한 세그먼트로 병합하고, 세그먼트가 하나가 아니면 멈춘다. 기준선과 nori는 전과 같다.
+- `embed/vectors.py`: `vector_file`이 목록 파일의 `limit`과 입력 해시를 지금 파일과 대조하고, 다르면 멈춘다(G1).
+- `queries/README.md`, README, 계획 4.1절 24번에 이 절차를 적었다.
+
+검사는 승인한 세 지점에 두었고, 셋 다 고치기 전에 실패하는 것을 먼저 보였다.
+
+```
+$ uv run pytest search/test_index.py -q -p no:cacheprovider 2>&1 | tail -1   # segment_sizes를 만들기 전
+1 error in 0.23s
+$ uv run pytest search/test_index.py -q -p no:cacheprovider 2>&1 | tail -1   # 검사의 설정을 고치고 설정 파일은 고치기 전
+1 failed, 3 passed in 0.24s
+$ uv run pytest embed/test_vectors.py -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|^E .*(DID NOT|Failed)|passed|failed" | head -4   # vector_file을 고치기 전
+E       Failed: DID NOT RAISE SystemExit
+FAILED embed/test_vectors.py::test_vector_file_refuses_embeddings_made_from_other_inputs_or_by_a_trial_run
+1 failed, 3 passed in 0.21s
+```
+
+색인 코드가 병합 전 세그먼트의 크기가 다를 때 실제로 멈추는지는 그런 경우를 만들어 보지 않아서 확인하지 못했다. 아래 세 번의 색인에서는 멈추지 않았다.
+
+**재현: 세 번 다시 만들기**
+
+고친 절차로 벡터 색인을 세 번 다시 만들고 그때마다 검색했다. 세 검색 결과 파일의 해시가 같고(`609e6104…`), 세 번 모두 세그먼트가 하나(문서 112,601개)였다. 세 번을 돌리기 전과 뒤에 잰 1분 부하 평균은 2 미만이었다. 부하가 높을 때 같은지는 확인하지 못했다. 색인 시간(약 70초)은 한 번씩 잰 값이고, 색인 시간은 이슈 #16이 잰다.
+
+```
+$ (uptime; for i in 1 2 3; do make index INDEX=vector 2>&1 | tail -1; make search INDEX=vector 2>&1 | tail -1; sha256sum artifacts/runs/vector.trec; curl -s "http://127.0.0.1:9200/_cat/segments/vector?h=segment,docs.count"; done; uptime) > <임시 폴더>/rebuild3.log 2>&1; cat <임시 폴더>/rebuild3.log
+ 02:01:09 up  2:42,  0 user,  load average: 0.56, 0.62, 1.64
+색인 vector: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 70.1초
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.2초
+609e6104a712a03bc8f024be90d492f0cb27efa1e69aa30c5ce752aa55311c03  artifacts/runs/vector.trec
+_c 112601
+색인 vector: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 71.1초
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+609e6104a712a03bc8f024be90d492f0cb27efa1e69aa30c5ce752aa55311c03  artifacts/runs/vector.trec
+_c 112601
+색인 vector: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 69.5초
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+609e6104a712a03bc8f024be90d492f0cb27efa1e69aa30c5ce752aa55311c03  artifacts/runs/vector.trec
+_c 112601
+ 02:04:52 up  2:46,  0 user,  load average: 1.52, 1.08, 1.60
+```
+
+**결과 표**
+
+벡터 줄은 이 절차로 만든 색인의 값이 되었다. nDCG@10은 0.6962, 기준선과의 차이는 +0.3561 [+0.3047, +0.4076]이다. 이 값을 보고 설정을 바꾸지 않았다(원칙 6). 이전의 두 값(0.6960, 0.6931)은 세그먼트가 시간에 따라 나뉘는 처음 절차의 색인에서 나왔다. 두 값이 다른 원인도 이것으로 본다(추론: 0.6960을 낸 처음 색인의 세그먼트는 보지 못했다. 처음 절차를 같은 코드와 입력으로 두 번 돌린 실험 A에서 세그먼트와 결과가 달랐다. 두 색인 사이에 `search/index.py`가 바뀌었지만, 코드를 읽으면 보내는 문서와 순서는 같다). 그래서 이 값과 이전 값 가운데 어느 쪽이 맞는지를 비교하지 않는다.
+
+```
+$ make eval
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | [`eval/experiments/vector.toml`](eval/experiments/vector.toml) | 0.6962 | +0.3561 [+0.3047, +0.4076] | +0.3561 [+0.3047, +0.4076] | 0.9763 | 0.7563 |  |
+
+| 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |
+|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 145 | 20 | 48 |
+```
+
+**검토**
+
+이 절을 쓴 뒤 코드 검토를 표준 축과 명세 축으로 한 번씩 돌렸다. 지적과 한 일이다.
+
+| 지적 | 축 | 한 일 |
+|---|---|---|
+| 「두 글 공개 글 검사 통과」를 낸 명령이 없음. 검사는 통과하면 아무것도 출력하지 않는다 | 표준 | 그 문장을 낸 `echo`까지 포함한 명령과 출력을 더했다 |
+| 세그먼트 12개와 설정을 「처음 만든 벡터 색인」에서 받았다고 씀. 그때 있던 것은 검토 뒤에 다시 만든 색인(0.6931)이다 | 표준 | 바로잡고, 0.6960을 낸 색인의 세그먼트는 보지 못했다고 적었다 |
+| 0.6960과 0.6931이 다른 원인을 사실처럼 씀(이 절, README, 계획 4.1절 24번) | 표준 | 추론이라고 밝히고, 같은 코드와 입력으로 결과가 달랐던 실험 A를 근거로 적었다 |
+| faiss 절의 「Maven에 올린 뒤(162번째 줄)」: 162번째 줄은 로컬 Maven 저장소다. `libopensearchknn*`이 원문에서는 `${libPrefix}*`다 | 표준 | 스테이징 저장소(161번째 줄)와 `$OUTPUT/maven`(194 · 195번째 줄), `libPrefix`(168번째 줄)를 원문으로 더하고, 배포 과정은 추론이라고 밝혔다 |
+| 시드 42가 그래프를 만드는 곳까지 넘어가는 줄이 없음 | 표준 | 세그먼트를 쓸 때와 병합할 때 `randSeed`를 넘기는 줄을 원문에서 더했다 |
+| 기대와 다른 세그먼트로 멈춰도 색인이 남아, `make search`가 그 색인을 쓸 수 있음 | 표준(판단) | 두 대조 모두 색인을 지운 뒤 멈추게 했다. 멈추는 경우를 만들어 보지 않아서, 실제로 지우고 멈추는지는 확인하지 못했다 |
+| 결정성이 기대는 서버 설정(`index_thread_qty` 1)을 코드가 확인하지 않음 | 표준(판단) | 벡터 색인을 만들기 전에 그 값(바꾼 값과 기본값 모두)이 1인지 확인하고, 아니면 멈추게 했다. 값을 읽는 부분은 아래 출력으로 보였고, 값이 1이 아닐 때 멈추는지는 확인하지 못했다 |
+| README와 계획이 부하 조건 없이 「같은 결과」라고 씀 | 표준(판단) | 부하가 낮을 때 확인했다고 적었다 |
+| 대조할 때와 오류 문장에서 세그먼트 목록을 따로 받음. `SEGMENT_DOCS`의 주석 「`VECTOR_BULK_SIZE`의 배수」가 쓸모없어짐 | 표준(판단) | 한 번 받은 목록을 쓰게 하고, 주석에서 그 말을 뺐다 |
+| `pytest.raises(SystemExit)`에 `match`가 없음. 바뀐 입력의 경우가 따로 실패하는 것을 보이지 않음 | 명세 | 두 경우에 `match`를 두고, 입력 해시 대조를 뺀 코드에서 검사가 실패하는 것을 보였다(아래) |
+| 「백그라운드 병합을 막는다」가 실제로는 문턱(`segments_per_tier` 100)이다 | 명세 | 고치지 않았다. 세그먼트는 12개여서 문턱에 닿지 않고, 병합 전 세그먼트의 크기를 코드가 대조한다 |
+| 색인 시간의 문구 「새로 고치는 데」가 벡터 색인에서는 병합까지 포함함 | 표준(판단) | 코드는 고치지 않았다. 벡터 색인의 이 시간에는 한 세그먼트로 병합하는 시간도 들어 있다 |
+| `if vector_fields`의 분기가 세 번, 입력 해시를 대조하는 반복이 세 곳, 「10,000」이 문서 다섯 곳에 있음, `SEGMENT_DOCS`가 목록 파일에 없음 | 표준(판단) | 고치지 않았다. 코드의 값은 커밋으로 남는다 |
+
+```
+$ cp embed/vectors.py <임시 폴더>/vectors.py.bak; uv run pytest $t -q -p no:cacheprovider 2>&1 | tail -1
+1 passed in 0.16s
+$ echo "== 입력 해시 대조를 빼면"; python3 - <<'EOF'
+import pathlib
+p=pathlib.Path("embed/vectors.py"); s=p.read_text()
+a="    if changed:\n        raise SystemExit("
+assert s.count(a)==1; p.write_text(s.replace(a,"    if False:\n        raise SystemExit("))
+EOF
+$ uv run pytest $t -q -p no:cacheprovider 2>&1 | grep -E "^E .*DID NOT|passed|failed"; cp <임시 폴더>/vectors.py.bak embed/vectors.py; cmp embed/vectors.py <임시 폴더>/vectors.py.bak && echo "되돌림"; uv run pytest $t -q -p no:cacheprovider 2>&1 | tail -1
+== 입력 해시 대조를 빼면
+E       Failed: DID NOT RAISE SystemExit
+1 failed in 0.18s
+되돌림
+1 passed in 0.15s
+$ PYTHONPATH=. uv run python -c "
+from search.index import request
+knn = request('GET', '/_cluster/settings?include_defaults=true&filter_path=*.knn.algo_param.index_thread_qty')
+print({group['knn']['algo_param']['index_thread_qty'] for group in knn.values()})"
+{'1'}
+```
+
+`$t`는 `embed/test_vectors.py::test_vector_file_refuses_embeddings_made_from_other_inputs_or_by_a_trial_run`이다. 위 명령들은 한 줄로 이어 실행했고, 이 기록에서는 읽기 쉽게 나누었다. 처음에 쓴 스레드 수 확인은 `flat_settings`를 붙여 빈 응답(`{}`)을 받아서, 위 형태로 고쳤다.
+
+고친 색인 코드로 벡터 색인을 한 번 더(네 번째) 만들었다. 검색 결과 파일의 해시가 앞의 세 번과 같다(`609e6104…`). 실험과 원문의 출력은 이 저장소의 코드에 달려 있지 않아서 다시 받지 않았다. 세 번 다시 만든 출력과 결과 표는 색인 코드에 달려 있다. 네 번째 검색 결과 파일의 해시가 같아서 결과 표도 같아야 하고, `make eval`을 다시 돌려 README가 바뀌지 않는 것을 보였다(아래 두 번째 출력).
+
+```
+$ (uptime; make index INDEX=vector 2>&1 | tail -1; make search INDEX=vector 2>&1 | tail -1; sha256sum artifacts/runs/vector.trec; git status --short artifacts/; uptime) 2>&1 | tee <임시 폴더>/rebuild4.log
+ 02:16:55 up  2:58,  0 user,  load average: 0.59, 0.73, 1.22
+색인 vector: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 70.6초
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+609e6104a712a03bc8f024be90d492f0cb27efa1e69aa30c5ce752aa55311c03  artifacts/runs/vector.trec
+ M artifacts/runs/vector.json
+ M artifacts/runs/vector.trec
+ 02:18:10 up  2:59,  0 user,  load average: 1.05, 0.85, 1.23
+```
+
+`git status`의 두 줄은 커밋(0879686)의 벡터 결과와 견준 것이다.
+
+```
+$ sha256sum README.md > <임시 폴더>/readme-before.sha; make eval >/dev/null 2>&1; sha256sum README.md | diff - <임시 폴더>/readme-before.sha && echo "README 그대로"; cat <임시 폴더>/readme-before.sha
+README 그대로
+6467e502ee4b09bebf8af56d5d21194d181cf55d6d9fe37b99ef20b947a1b474  README.md
+```
+
+이 「검토」의 지적은 표준 축 하나로 다시 검토했다. 그 재검토가 짚은 다섯 가지(0.6931 색인의 세그먼트는 본 것, 결과 표를 다시 받지 않은 이유, 병합의 추론 표시, 멈추는 경로를 확인하지 못한 것, 줄여 적은 명령)와 부하를 잰 횟수, 계획의 「끄고」를 이 절과 계획에서 고쳤다. 재검토 뒤에는 다시 검토하지 않았다.
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다.
+
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 85 items
+
+eval/test_bootstrap.py ......                                            [  7%]
+eval/test_metrics.py .........                                           [ 17%]
+eval/test_probes.py ....x...                                             [ 27%]
+eval/test_public_tool.py .....                                           [ 32%]
+eval/test_run_file.py .......                                            [ 41%]
+eval/test_table.py .........                                             [ 51%]
+corpus/test_data_counts.py ...                                           [ 55%]
+corpus/test_subset.py .........                                          [ 65%]
+search/test_index.py ....                                                [ 70%]
+search/test_queries_readme.py ...                                        [ 74%]
+search/test_run.py ....                                                  [ 78%]
+checks/test_log.py ..                                                    [ 81%]
+checks/test_public_text.py ..........                                    [ 92%]
+embed/test_speed.py ..                                                   [ 95%]
+embed/test_vectors.py ....                                               [100%]
+
+======================== 84 passed, 1 xfailed in 11.31s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```

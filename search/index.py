@@ -4,6 +4,10 @@
 색인 이름은 설정 파일의 이름(예: baseline)이다. 다시 실행하면 색인을 지우고 새로 만든다(계획 4.1절 16번).
 매핑에 knn_vector 필드가 있으면 문단마다 문단 ID와 임베딩만 넣는다(벡터 검색, 이슈 #13). 임베딩은 부분집합 파일과
 같은 줄 순서이고, embed/model.toml의 목록 파일이 가리키는 벡터 파일에서 해시를 대조한 뒤 읽는다.
+벡터 색인은 다시 만들어도 같은 HNSW 그래프가 되도록 세그먼트의 경계를 시간이 아니라 문서 수로 정한다:
+SEGMENT_DOCS개마다 새로 고치고(색인 설정 파일이 자동 새로 고침과 백그라운드 병합을 막는다), 세그먼트의 크기를
+기대와 대조한 뒤 한 세그먼트로 병합한다. 그래프는 세그먼트마다 고정된 시드로 만들어지고, 병합은 입력 세그먼트에
+따라 정해진다(docs/log.md의 이슈 #13 절).
 """
 
 import itertools
@@ -23,6 +27,9 @@ URL = "http://127.0.0.1:9200"
 BULK_SIZE = 5000  # 요청 하나에 넣는 문단의 수
 # 임베딩을 넣는 문서는 JSON이 문단보다 훨씬 커서(384개의 실수) 요청을 작게 나눈다. 서버의 힙은 1GB다
 VECTOR_BULK_SIZE = 500
+# 벡터 색인의 세그먼트 하나에 넣는 문서 수. 서버의 메모리 버퍼가 이 수에서 차지 않아 서버가 중간에 세그먼트를 쓰지 않는다
+# (docs/log.md의 이슈 #13 절의 실험)
+SEGMENT_DOCS = 10_000
 
 
 def bulk_body(lines: Iterable[bytes]) -> bytes:
@@ -32,6 +39,28 @@ def bulk_body(lines: Iterable[bytes]) -> bytes:
         action = {"index": {"_id": json.loads(line)["docid"]}}
         parts.append(json.dumps(action, separators=(",", ":")).encode() + b"\n" + line)
     return b"".join(parts)
+
+
+def segment_sizes(total: int, size: int) -> list[int]:
+    """문서 total개를 앞에서부터 size개씩 나눈 세그먼트의 크기 목록."""
+    return [min(size, total - start) for start in range(0, total, size)]
+
+
+def _bulk(index: str, batch: Iterable[bytes]) -> None:
+    response = request("POST", f"/{index}/_bulk", bulk_body(batch))
+    if response["errors"]:  # 요청이 200이어도 문서별 오류가 있을 수 있다
+        failed = [item["index"] for item in response["items"] if "error" in item["index"]]
+        raise SystemExit(f"색인하지 못한 문서가 있다: {failed[0]}")
+
+
+def _segment_doc_counts(index: str) -> list[int]:
+    return [int(segment["docs.count"]) for segment in request("GET", f"/_cat/segments/{index}?format=json&h=docs.count")]
+
+
+def _stop(index: str, message: str) -> None:
+    """색인을 지우고 멈춘다. 절차대로 만들어지지 않은 색인을 make search가 쓰지 못하게 한다."""
+    request("DELETE", f"/{index}")
+    raise SystemExit(message)
 
 
 def request(method: str, path: str, body: bytes | None = None) -> Any:
@@ -58,23 +87,39 @@ def main(settings_path: Path) -> None:
     fields = json.loads(settings)["mappings"]["properties"]
     vector_fields = [name for name, field in fields.items() if field["type"] == "knn_vector"]
     vectors = vector_file("passages")[1] if vector_fields else []  # 벡터를 읽는 시간은 아래에서 재는 시간에 넣지 않는다
+    if vector_fields:
+        # 그래프 병합이 한 스레드여야 병합한 그래프가 입력 세그먼트로만 정해진다(docs/log.md의 이슈 #13 절)
+        # persistent · transient로 바꾼 값과 기본값이 모두 나온다. 하나라도 1이 아니면 멈춘다
+        knn = request("GET", "/_cluster/settings?include_defaults=true&filter_path=*.knn.algo_param.index_thread_qty")
+        threads = {group["knn"]["algo_param"]["index_thread_qty"] for group in knn.values()}
+        if threads != {"1"}:
+            raise SystemExit(f"knn.algo_param.index_thread_qty가 1이 아니다: {threads}. 다시 만들 때 같은 그래프가 되지 않는다.")
     started = time.perf_counter()
     request("DELETE", f"/{index}?ignore_unavailable=true")
     request("PUT", f"/{index}", settings)
     with subset_path.open("rb") as lines:
-        documents: Iterable[bytes] = lines
         if vector_fields:
             [field] = vector_fields
             documents = (
                 json.dumps({"docid": json.loads(line)["docid"], field: vector}).encode() + b"\n"
                 for line, vector in zip(lines, vectors, strict=True)  # 벡터 파일은 부분집합 파일의 줄 순서다
             )
-        for batch in itertools.batched(documents, VECTOR_BULK_SIZE if vector_fields else BULK_SIZE):
-            response = request("POST", f"/{index}/_bulk", bulk_body(batch))
-            if response["errors"]:  # 요청이 200이어도 문서별 오류가 있을 수 있다
-                failed = [item["index"] for item in response["items"] if "error" in item["index"]]
-                raise SystemExit(f"색인하지 못한 문서가 있다: {failed[0]}")
+            for segment in itertools.batched(documents, SEGMENT_DOCS):
+                for batch in itertools.batched(segment, VECTOR_BULK_SIZE):
+                    _bulk(index, batch)
+                request("POST", f"/{index}/_refresh")  # 세그먼트의 경계를 클라이언트가 정한다
+        else:
+            for batch in itertools.batched(lines, BULK_SIZE):
+                _bulk(index, batch)
     request("POST", f"/{index}/_refresh")
+    if vector_fields:
+        expected, actual = segment_sizes(manifest["passages"]["subset"], SEGMENT_DOCS), _segment_doc_counts(index)
+        if sorted(actual) != sorted(expected):
+            _stop(index, f"병합 전 세그먼트의 크기가 기대({expected})와 달라 색인을 지웠다: {actual}")
+        request("POST", f"/{index}/_forcemerge?max_num_segments=1")
+        request("POST", f"/{index}/_refresh")
+        if len(merged := _segment_doc_counts(index)) != 1:
+            _stop(index, f"한 세그먼트로 병합되지 않아 색인을 지웠다: {merged}")
     seconds = time.perf_counter() - started
 
     count = request("GET", f"/{index}/_count")["count"]

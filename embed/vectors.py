@@ -66,10 +66,18 @@ def manifest_path(config: Mapping[str, Any]) -> Path:
 
 
 def vector_file(kind: str) -> tuple[Path, list[list[float]]]:
-    """(임베딩 목록 파일의 경로, kind("passages" 또는 "queries")의 벡터). 벡터 파일의 해시를 목록 파일과 먼저 대조한다."""
+    """(임베딩 목록 파일의 경로, kind("passages" 또는 "queries")의 벡터).
+    먼저 목록 파일이 시험 실행의 것이 아닌지, 목록 파일에 적힌 입력(모델 설정, 부분집합의 목록 파일, 질의)이 지금 파일과
+    같은지, 벡터 파일의 해시가 목록 파일과 같은지 대조한다. 하나라도 다르면 오래된 임베딩이므로 멈춘다."""
     config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     path = manifest_path(config)
-    output = json.loads(path.read_text(encoding="utf-8"))["outputs"][kind]
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest["limit"] is not None:
+        raise SystemExit(f"{path.name}은 앞의 {manifest['limit']}문단만 임베딩한 시험 실행의 것이다. make embed를 다시 실행한다.")
+    changed = [name for name, sha256 in manifest["inputs"].items() if file_sha256(REPO / name) != sha256]
+    if changed:
+        raise SystemExit(f"{path.name}을 만든 뒤에 입력이 바뀌었다: {changed}. make embed를 다시 실행한다.")
+    output = manifest["outputs"][kind]
     if file_sha256(CACHE / output["path"]) != output["sha256"]:
         raise SystemExit(f"{output['path']}의 해시가 {path.name}과 다르다. make embed를 다시 실행한다.")
     vectors = read_vectors(CACHE / output["path"], config["dims"])
