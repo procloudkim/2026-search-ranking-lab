@@ -1,0 +1,6 @@
+{
+  "size": 100,
+  "query": { "match": { "contents": "{{query}}" } },
+  "sort": [{ "_score": "desc" }, { "docid": "asc" }],
+  "_source": false
+}

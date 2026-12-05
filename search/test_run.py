@@ -5,20 +5,25 @@
 
 import json
 
+import pytest
+
 from corpus.subset import REPO, file_sha256
 
 TOPICS = "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv"
 
 
-def test_baseline_manifest_matches_run_file_and_inputs() -> None:
-    manifest = json.loads((REPO / "artifacts" / "runs" / "baseline.json").read_text(encoding="utf-8"))
+# search.run이 만든 목록 파일만 이름으로 적는다. search.run으로 새 색인을 검색하면 여기에 이름을 더한다.
+@pytest.mark.parametrize("name", ["baseline", "nori"])
+def test_manifest_matches_run_file_and_inputs(name: str) -> None:
+    manifest = json.loads((REPO / "artifacts" / "runs" / f"{name}.json").read_text(encoding="utf-8"))
     run_path = REPO / manifest["output"]
 
+    assert manifest["output"] == f"artifacts/runs/{name}.trec"
     assert file_sha256(run_path) == manifest["sha256"]
     assert set(manifest["inputs"]) == {
         TOPICS,
-        "queries/opensearch/index/baseline.json",
-        "queries/opensearch/search/baseline.json",
+        f"queries/opensearch/index/{name}.json",
+        f"queries/opensearch/search/{name}.json",
         "artifacts/subset.json",
     }
     for path, sha256 in manifest["inputs"].items():

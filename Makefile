@@ -20,11 +20,12 @@ eval:
 # 단계마다 걸린 시간과, 끝에 산출물의 해시를 낸다. 앞 단계가 실패하면 멈춘다. OpenSearch는 띄운 채 둔다.
 # time은 bash의 것을 쓴다(기본 셸 dash에서는 다른 형식의 /usr/bin/time이 실행된다).
 # 부분집합의 해시는 ~/ 아래에서 재어, 출력에 홈 폴더의 절대 경로가 나오지 않게 한다.
+# 끝에 baseline.trec의 해시를 내므로, 명령줄에서 INDEX를 주어도 안쪽 make에는 기준선을 준다(nori는 이슈 #17에서 넣는다).
 rebuild: SHELL := /bin/bash
 rebuild: opensearch-start
 	time $(MAKE) --no-print-directory subset
-	time $(MAKE) --no-print-directory index
-	time $(MAKE) --no-print-directory search
+	time $(MAKE) --no-print-directory index INDEX=baseline
+	time $(MAKE) --no-print-directory search INDEX=baseline
 	cd ~/.cache/search-ranking-lab && sha256sum subset/passages.jsonl
 	sha256sum artifacts/runs/baseline.trec
 
@@ -69,11 +70,16 @@ opensearch-stop:
 	if curl -fs -o /dev/null $(OPENSEARCH_URL); then echo "60초 안에 내려가지 않았다"; exit 1; fi; \
 	echo "내렸다"
 
+# 색인 이름. queries/opensearch/의 index/와 search/에서 같은 이름의 파일을 쓰고, 검색 결과 파일도 이 이름이다.
+# 기본은 기준선이고, nori 색인은 make index search INDEX=nori로 만들고 검색한다.
+# := 로 정해서, 같은 이름의 환경 변수가 있어도 명령줄에서 주지 않으면 기준선이 된다.
+INDEX := baseline
+
 index:
-	uv run python -m search.index queries/opensearch/index/baseline.json
+	uv run python -m search.index queries/opensearch/index/$(INDEX).json
 
 search:
-	uv run python -m search.run queries/opensearch/search/baseline.json
+	uv run python -m search.run queries/opensearch/search/$(INDEX).json
 
 # 이슈 하나를 닫는다(docs/agents/issue-tracker.md). 인자를 받지 않고 아래 폴더의 세 파일을 읽는다:
 # number(이슈 번호), body.md(충족한 완료 조건의 상자만 채운 본문), comment.md(닫는 댓글).

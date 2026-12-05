@@ -1,7 +1,7 @@
-"""기준선 검색: dev 질의를 queries/의 검색 질의로 검색해 검색 결과 파일과 목록 파일을 만든다.
+"""키워드 검색: dev 질의를 queries/의 검색 질의로 검색해 검색 결과 파일과 목록 파일을 만든다.
 
-실행: python -m search.run queries/opensearch/search/baseline.json
-색인 이름, 색인 설정 파일, 결과 파일의 이름은 검색 질의 파일의 이름(baseline)을 따른다.
+실행: python -m search.run queries/opensearch/search/baseline.json   (make search, make search INDEX=nori)
+색인 이름, 색인 설정 파일, 결과 파일의 이름은 검색 질의 파일의 이름(예: baseline)을 따른다.
 검색 질의 파일의 "{{query}}" 자리에 질의문을 넣는다. 점수가 같은 문단의 순서는 그 파일의 sort가 정한다.
 """
 

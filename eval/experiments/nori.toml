@@ -1,0 +1,5 @@
+# 결과 표의 한 줄(docs/00-PLAN.md 원칙 2). 기준선과 같은 색인 구성에서 분석기만 nori로 바꾸었다(이슈 #12).
+# 검색 결과 파일을 만든 설정(색인 설정, 검색 질의, 부분집합)은 그 목록 파일 artifacts/runs/nori.json에 해시와 함께 있다.
+name = "BM25 + nori 형태소 분석"
+run = "artifacts/runs/nori.trec"
+previous = "eval/experiments/baseline.toml"

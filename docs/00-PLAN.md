@@ -173,11 +173,11 @@ MIRACL 한국어:
 - `README.md`: 풀려는 문제 → 구조 그림 → 결과 표(기법과 기술별 전후) → 실패 사례(지표가 낮은 질의와 그 원인) → 다시 돌리는 방법 → 한계.
 - `eval/`: 지표 코드와 검사, 검색 결과 파일을 쓰고 읽는 코드(`eval/run_file.py`), 실험 설정 파일(`eval/experiments/`의 TOML 파일. 파일 하나가 결과 표의 한 줄이고, 비교할 직전 줄을 `previous`에 적는다. `previous`가 없는 파일이 기준선이다), 질의 단위 paired bootstrap으로 nDCG@10 차이의 95% 신뢰구간을 내는 코드(`eval/bootstrap.py`. 재표본 수와 시드가 이 파일에 있다), 결과 표를 만드는 스크립트(`eval/table.py`). `make eval`이 README의 두 표시 사이에 결과 표를 다시 쓴다.
 - `queries/`: 모든 질의문과 그 색인 문서(4.1절 8번).
-- `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다.
+- `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다. 두 명령에 `INDEX=nori`를 붙이면 분석기만 nori로 바꾼 색인(색인 이름 `nori`)에 같은 일을 한다(이슈 #12).
 - `embed/`: 임베딩 모델의 CPU 속도를 재는 코드와 검사, 후보 모델의 설정 파일(`embed/candidates.toml`: 모델 이름과 리비전, 재는 조건). `make embed-speed`로 실행한다. torch와 sentence-transformers는 `make eval` · `make test` · CI가 설치하지 않는 `embed` 묶음에 있고, 모델 파일은 `~/.cache/search-ranking-lab/huggingface/`에 받는다.
 - `corpus/`: 말뭉치 부분집합을 만드는 코드와 검사, 부분집합의 설정 파일(`corpus/subset.toml`: N과 시드). `make subset`으로 실행한다.
 - `data/miracl-ko-dev/`: 저장소 안에 두는 dev 질의와 정답 파일, MIRACL의 출처와 라이선스 표기(4.1절 15 · 17번).
-- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다. 기준선의 검색 결과 파일은 `artifacts/runs/baseline.trec`이고, 그 목록 파일은 `artifacts/runs/baseline.json`이다. `make rebuild`가 OpenSearch를 띄운 뒤(이미 떠 있으면 그대로 쓰고, 끝난 뒤에도 내리지 않는다) `make subset`, `make index`, `make search`를 차례로 실행하고, 단계마다 걸린 시간과 끝에 산출물의 해시를 낸다.
+- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다. 기준선의 검색 결과 파일은 `artifacts/runs/baseline.trec`이고, 그 목록 파일은 `artifacts/runs/baseline.json`이다. nori의 검색 결과 파일과 목록 파일은 `artifacts/runs/nori.trec`과 `artifacts/runs/nori.json`이다. `make rebuild`가 OpenSearch를 띄운 뒤(이미 떠 있으면 그대로 쓰고, 끝난 뒤에도 내리지 않는다) `make subset`, `make index`, `make search`를 차례로 실행하고, 단계마다 걸린 시간과 끝에 산출물의 해시를 낸다. nori 색인과 검색은 아직 `make rebuild`에 들어 있지 않다(이슈 #17에서 넣는다).
 - `docs/log.md`: 날짜별로 막힌 곳과 푼 방법, 안 오른 실험, 단계마다 `make rebuild`를 실행한 기록(명령, 걸린 시간, 산출물 해시).
 - 저장해 둔 산출물(4.1절 12번)의 목록 파일: 산출물마다 입력 해시, 모델 이름과 버전, 시드를 적는다. 저장소 안에 두고, 저장소 밖에 두는 임베딩은 해시만 적는다(4.1절 15번).
 - `docs/explain.md`: 단계별 설명(원칙 7). 사용자가 직접 쓴다.

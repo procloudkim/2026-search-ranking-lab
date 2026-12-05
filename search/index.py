@@ -1,7 +1,7 @@
 """OpenSearch 색인: queries/의 설정 파일로 색인을 새로 만들고 말뭉치 부분집합을 넣는다.
 
-실행: python -m search.index queries/opensearch/index/baseline.json
-색인 이름은 설정 파일의 이름(baseline)이다. 다시 실행하면 색인을 지우고 새로 만든다(계획 4.1절 16번).
+실행: python -m search.index queries/opensearch/index/baseline.json   (make index, make index INDEX=nori)
+색인 이름은 설정 파일의 이름(예: baseline)이다. 다시 실행하면 색인을 지우고 새로 만든다(계획 4.1절 16번).
 """
 
 import itertools

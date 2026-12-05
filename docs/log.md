@@ -2341,3 +2341,408 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
+
+### 이슈 #12: nori 키워드 검색 한 줄
+
+**정한 것 (이 세션, 2026-12-05)**
+
+티켓과 계획이 정하지 않은 것이어서 이 세션이 골랐다(원칙 6). nori 색인은 아래 설정 하나로만 만들었고, 다른 nori 설정(분해 방식, 품사 목록)으로 색인을 만들거나 검색하지 않았다. 이 표의 처음 판은 nori 색인을 만들기 전에 적었고, 코드 검토 뒤에 두 줄(`make rebuild`, 검사를 둘 곳)을 고쳤다. 이 순서는 이 세션의 작업 순서이고, 출력으로 보일 수는 없다.
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 분석기 | nori 플러그인이 등록한 `nori` 분석기를 이름으로 쓴다. 색인 설정 파일에 분석기의 설정(`analysis`)을 적지 않으므로, 분해 방식과 품사 필터 등은 플러그인의 기본값이다(아래 「nori 분석기의 기본값」). 기본값이 아닌 값은 쓰지 않았다 |
+| 분석기를 바꾸는 필드 | `title`, `text`, `contents` 세 필드 모두. 검색하는 필드는 `contents` 하나이지만, 분석기를 한 변수로 보고 기준선 설정 파일의 `standard`를 모두 `nori`로 바꾸었다. 다른 값(샤드 1개, 복제본 0개, `copy_to`, BM25 기본값)은 기준선과 같다 |
+| 검색 질의 파일 | `queries/opensearch/search/nori.json`. 내용은 기준선의 검색 질의 파일과 같다. `search.run`이 이 파일의 이름으로 색인과 결과 파일의 이름을 정하므로 따로 두었다. `match`는 검색하는 필드의 분석기로 질의문을 나누므로, 같은 질의가 nori 색인에서는 nori로 나뉜다 |
+| 명령 | `make index search INDEX=nori`. Makefile의 `index`와 `search`가 색인 이름 `INDEX`(기본값 `baseline`)를 받는다. 처음에는 변수 이름을 `NAME`으로 하려 했으나, 이 PC의 셸에 같은 이름의 환경 변수가 있었다. 그래서 다른 이름을 쓰고 `:=`로 정해, 환경 변수가 값을 덮어쓰지 못하게 했다(아래 「명령의 이름」) |
+| `make rebuild` | 이 이슈에서는 nori를 넣지 않는다. 1단계의 산출물을 모두 다시 만들게 하는 것은 이슈 #17이 할 일이다(그 이슈의 What to build). 명령줄에서 `INDEX`를 주어도 안쪽 make에는 기준선을 준다(아래 「코드 검토에서 고친 것」) |
+| 결과 표의 줄 | `eval/experiments/nori.toml`. 줄 이름은 「BM25 + nori 형태소 분석」이고, 직전 줄(`previous`)은 기준선이다 |
+| 검사를 둘 곳 | 이 티켓은 `ready-for-agent`여서 사용자에게 묻지 않았다. 기존 검사 가운데 두 개(목록 파일 대조, 공개 평가 도구와의 대조)는 nori 파일에도 적용되게 고쳤고, 두 개(`queries/README.md` 대조, 결과 표의 1:1 대응)는 고치지 않아도 nori 파일에 적용된다. 「기준선과 분석기만 다르다」를 보는 검사 하나를 더했다(아래 「검사가 보는 것」) |
+
+**nori 분석기의 기본값**
+
+색인 설정 파일은 세 필드에 `"analyzer": "nori"`만 적고 `analysis`를 적지 않는다. 이 이름의 분석기가 무엇을 하는지 원문에서 확인했다. 받은 파일은 OpenSearch 저장소의 `3.10.1` 태그(커밋 `8f41a7a09efd`, 이슈 #5 기록의 커밋과 같다)와 Lucene 저장소의 `releases/lucene/10.6.0` 태그(커밋 `4ae946e5a9b9`)의 것이다. 이 PC에 설치된 플러그인은 `analysis-nori` 3.10.1이고, 그 폴더에 `lucene-analysis-nori-10.6.0.jar`가 있다.
+
+```
+$ grep -E '^(name|version|opensearch.version)=' ~/.cache/search-ranking-lab/opensearch/opensearch-3.10.1/plugins/analysis-nori/plugin-descriptor.properties
+version=3.10.1
+name=analysis-nori
+opensearch.version=3.10.1
+$ ls ~/.cache/search-ranking-lab/opensearch/opensearch-3.10.1/plugins/analysis-nori/*.jar | xargs -n1 basename
+analysis-nori-3.10.1.jar
+lucene-analysis-nori-10.6.0.jar
+```
+
+- OpenSearch의 `plugins/analysis-nori/src/main/java/org/opensearch/index/analysis/NoriAnalyzerProvider.java`가 설정에서 분해 방식과 품사 목록을 읽고, 없으면 Lucene의 기본값을 쓴다: `final Set<POS.Tag> stopTags = tagList != null ? resolvePOSList(tagList) : KoreanPartOfSpeechStopFilter.DEFAULT_STOP_TAGS;`, `analyzer = new KoreanAnalyzer(userDictionary, mode, stopTags, false);`. 마지막 인자의 이름은 Lucene의 `lucene/analysis/nori/src/java/org/apache/lucene/analysis/ko/KoreanAnalyzer.java`에서 `outputUnknownUnigrams`이고, 그 파일의 설명은 "If true outputs unigrams for unknown words."다.
+- 분해 방식: 같은 폴더의 `NoriTokenizerFactory.java`(OpenSearch)가 `KoreanTokenizer.DecompoundMode mode = KoreanTokenizer.DEFAULT_DECOMPOUND;`로 시작하고 `decompound_mode` 설정이 있을 때만 바꾼다. Lucene의 `lucene/analysis/nori/src/java/org/apache/lucene/analysis/ko/KoreanTokenizer.java`에 `public static final DecompoundMode DEFAULT_DECOMPOUND = DecompoundMode.DISCARD;`가 있고, 같은 파일은 `DISCARD`를 "Decompose compounds and discards the original form (default)."라고 설명한다.
+- 품사 필터: Lucene의 `lucene/analysis/nori/src/java/org/apache/lucene/analysis/ko/KoreanPartOfSpeechStopFilter.java`의 `DEFAULT_STOP_TAGS`는 `EnumSet.of(`로 30개 품사를 든다: EP, EF, EC, ETN, ETM, IC, JKS, JKC, JKG, JKO, JKB, JKV, JKQ, JX, JC, MAG, MAJ, MM, SP, SSC, SSO, SC, SE, XPN, XSA, XSN, XSV, UNA, NA, VSV. J로 시작하는 태그는 조사이고 E로 시작하는 태그는 어미로 보인다(태그 이름으로 본 추론이다. 태그의 설명은 옮기지 않았다).
+- 분석 과정: Lucene의 `lucene/analysis/nori/src/java/org/apache/lucene/analysis/ko/KoreanAnalyzer.java`의 `createComponents`는 토크나이저 뒤에 필터 셋을 차례로 놓는다: `new KoreanTokenizer(DEFAULT_TOKEN_ATTRIBUTE_FACTORY, userDict, mode, outputUnknownUnigrams);`, `TokenStream stream = new KoreanPartOfSpeechStopFilter(tokenizer, stopTags);`, `stream = new KoreanReadingFormFilter(stream);`, `stream = new LowerCaseFilter(stream);`.
+
+이름만 적은 분석기를 OpenSearch가 빈 설정으로 만드는지는 원문에서 따라가지 않았다. 대신 nori 색인의 `contents` 필드와, 토크나이저와 필터 셋을 설정 없이 나열한 분석 과정(`nori_tokenizer`, `nori_part_of_speech`, `nori_readingform`, `lowercase`)에 dev 질의 213개를 넣어 토큰과 위치를 비교했다. 213개가 모두 같았다. 비교가 차이를 잡는지 보려고 품사 필터를 뺀 과정과도 비교했고, 213개가 모두 달랐다. 이 비교는 저장소 밖의 아래 스크립트로 손으로 실행한 것이다. 아래 출력은 코드 검토를 반영한 뒤에 다시 받은 것이다.
+
+```
+$ cat <임시 폴더>/analyze_check.py
+"""nori 색인의 contents 필드와, 설정 없이 나열한 분석 과정이 dev 질의를 같은 토큰과 위치로 나누는지 본다.
+인자로 필터 목록을 주면 그 목록으로 비교한다(차이를 잡는지 보는 용도)."""
+import json
+import sys
+
+from search.index import request
+from search.run import TOPICS, read_topics
+
+filters = sys.argv[1].split(",") if len(sys.argv) > 1 else ["nori_part_of_speech", "nori_readingform", "lowercase"]
+
+
+def tokens(body: dict) -> list[tuple[str, int]]:
+    response = request("POST", "/nori/_analyze", json.dumps(body).encode())
+    return [(token["token"], token["position"]) for token in response["tokens"]]
+
+
+topics = read_topics(TOPICS)
+differ = [
+    query for query, text in topics.items()
+    if tokens({"field": "contents", "text": text}) != tokens({"tokenizer": "nori_tokenizer", "filter": filters, "text": text})
+]
+print(f"필터 {filters}: 질의 {len(topics)}개 가운데 토큰이나 위치가 다른 질의 {len(differ)}개")
+$ PYTHONPATH=. uv run python <임시 폴더>/analyze_check.py
+필터 ['nori_part_of_speech', 'nori_readingform', 'lowercase']: 질의 213개 가운데 토큰이나 위치가 다른 질의 0개
+$ PYTHONPATH=. uv run python <임시 폴더>/analyze_check.py nori_readingform,lowercase
+필터 ['nori_readingform', 'lowercase']: 질의 213개 가운데 토큰이나 위치가 다른 질의 213개
+```
+
+계획 5절(150번째 줄)은 기획 때의 분석을 이렇게 적는다: 「「룩셈부르크의 수도는 어디인가?」를 `룩셈부르크 / 의 / 수도 / 는 / 어디 / 이 / ㄴ가`로 분석했다」. nori 색인의 `contents` 필드는 네 토큰을 낸다. 토크나이저만 쓰면 일곱 토큰이 나오고 낱말의 순서가 5절과 같으므로, 5절은 품사 필터 없이 토크나이저만으로 분석한 것으로 보인다(추론이다. 5절의 분석 설정은 기록에 없다). 마지막 토큰의 첫 글자는 받침 자모(U+11AB)로 나왔고, 5절은 「ㄴ」으로 적었다.
+
+```
+$ curl -s -H 'Content-Type: application/json' http://127.0.0.1:9200/nori/_analyze -d '{"field":"contents","text":"룩셈부르크의 수도는 어디인가?"}' | jq -c '[.tokens[].token]'
+["룩셈부르크","수도","어디","이"]
+$ curl -s -H 'Content-Type: application/json' http://127.0.0.1:9200/nori/_analyze -d '{"tokenizer":"nori_tokenizer","text":"룩셈부르크의 수도는 어디인가?"}' | jq -c '[.tokens[].token]'
+["룩셈부르크","의","수도","는","어디","이","ᆫ가"]
+```
+
+남은 「이」는 긍정 지정사(VCP)로 분석되었고, VCP는 위의 기본 품사 목록에 없다. 아래는 같은 요청에 `explain`을 더해 품사를 본 출력이다.
+
+```
+$ curl -s -H 'Content-Type: application/json' http://127.0.0.1:9200/nori/_analyze -d '{"field":"contents","text":"룩셈부르크의 수도는 어디인가?","explain":true}' | jq -c '.detail.analyzer.tokens[] | {token, posType, leftPOS}'
+{"token":"룩셈부르크","posType":"MORPHEME","leftPOS":"NNP(Proper Noun)"}
+{"token":"수도","posType":"MORPHEME","leftPOS":"NNG(General Noun)"}
+{"token":"어디","posType":"MORPHEME","leftPOS":"NP(Pronoun)"}
+{"token":"이","posType":"MORPHEME","leftPOS":"VCP(Positive designator)"}
+```
+
+**만든 것**
+
+- `queries/opensearch/index/nori.json`: 기준선의 색인 설정 파일에서 `title`, `text`, `contents`의 분석기만 `nori`로 바꾸었다.
+- `queries/opensearch/search/nori.json`: 기준선의 검색 질의 파일과 내용이 같다.
+- `Makefile`: `index`와 `search`가 `INDEX`(기본값 `baseline`)를 받는다. 두 명령의 동작은 이름 말고는 그대로다. `search/index.py`와 `search/run.py`는 이미 파일 이름으로 색인과 결과 파일의 이름을 정하므로, 머리말의 설명만 고쳤다.
+- `artifacts/runs/nori.trec`과 `artifacts/runs/nori.json`: nori의 검색 결과 파일과 목록 파일. 목록 파일의 형식은 기준선과 같다(입력 해시, OpenSearch와 Lucene의 판).
+- `eval/experiments/nori.toml`과 README 결과 표의 nori 줄, 결과 표 아래에 nori 줄을 설명한 문장 하나.
+- `queries/README.md`의 두 줄, 계획 6절의 `search/`와 `artifacts/`.
+- 검사(아래 「검사가 보는 것」).
+
+**명령의 이름**
+
+이 PC의 셸에는 `NAME`이라는 환경 변수가 있다. 값은 옮기지 않았다. make에서 `?=`로 정한 변수는 같은 이름의 환경 변수가 있으면 그 값을 쓰고, `:=`로 정한 변수는 명령줄에서 준 값만 받는다. 아래는 표준 입력으로 준 작은 Makefile로 이 PC의 GNU Make 4.3에서 본 출력이다. 그래서 변수 이름을 `INDEX`로 하고 `:=`로 정했다.
+
+```
+$ make --version | head -1
+GNU Make 4.3
+$ printenv NAME >/dev/null && echo "NAME이 환경 변수로 있다"
+NAME이 환경 변수로 있다
+$ printf 'X ?= baseline\nall: ; @echo "?= 로 정함: $(X)"\n' | X=nori make -s -f -
+?= 로 정함: nori
+$ printf 'X := baseline\nall: ; @echo ":= 로 정함: $(X)"\n' | X=nori make -s -f -
+:= 로 정함: baseline
+$ printf 'X := baseline\nall: ; @echo ":= 로 정하고 명령줄에서 줌: $(X)"\n' | make -s -f - X=nori
+:= 로 정하고 명령줄에서 줌: nori
+```
+
+아래는 고친 Makefile에서, 같은 이름의 환경 변수를 주고 실행해도 기준선이 되는 것을 본 출력이다(`make -n`은 명령을 실행하지 않고 보여 준다).
+
+```
+$ make -n index search && make -n index search INDEX=nori && INDEX=nori make -n index
+uv run python -m search.index queries/opensearch/index/baseline.json
+uv run python -m search.run queries/opensearch/search/baseline.json
+uv run python -m search.index queries/opensearch/index/nori.json
+uv run python -m search.run queries/opensearch/search/nori.json
+uv run python -m search.index queries/opensearch/index/baseline.json
+```
+
+**실행한 명령과 출력**
+
+OpenSearch를 띄운 직후에는 기준선 색인이 `red`였고, 색인을 만들기 전에 다시 보았을 때 `green`이었다. 색인을 만든 뒤 매핑이 설정 파일과 같은지 보았고(`make search`도 검색 전에 이것을 확인한다), 검색했다.
+
+```
+$ make opensearch-start && make opensearch-status
+떴다: http://127.0.0.1:9200
+{
+  "status" : "red",
+  "number_of_nodes" : 1,
+  "unassigned_shards" : 1
+}
+health status index    pri rep docs.count store.size
+red    open   baseline   1   0                      
+$ make opensearch-status
+{
+  "status" : "green",
+  "number_of_nodes" : 1,
+  "unassigned_shards" : 0
+}
+health status index    pri rep docs.count store.size
+green  open   baseline   1   0     112601     93.7mb
+$ make index INDEX=nori
+uv run python -m search.index queries/opensearch/index/nori.json
+색인 nori: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 40.8초
+$ curl -s http://127.0.0.1:9200/nori/_mapping | jq -c '.nori.mappings'
+{"dynamic":"strict","properties":{"contents":{"type":"text","analyzer":"nori"},"docid":{"type":"keyword"},"text":{"type":"text","copy_to":["contents"],"analyzer":"nori"},"title":{"type":"text","copy_to":["contents"],"analyzer":"nori"}}}
+$ time make search INDEX=nori
+uv run python -m search.run queries/opensearch/search/nori.json
+검색 결과 nori: 질의 213개, 결과가 100건보다 적은 질의 1개 (결과가 없는 질의 []), 검색 0.6초
+
+real	0m1.125s
+$ cat artifacts/runs/nori.json
+{
+  "output": "artifacts/runs/nori.trec",
+  "sha256": "f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e",
+  "opensearch": {
+    "version": "3.10.1",
+    "lucene": "10.6.0"
+  },
+  "inputs": {
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8",
+    "queries/opensearch/index/nori.json": "54503ddfe0e10826830a6e9ec59b1a965afbedcb8b721aec393f6f5897138cef",
+    "queries/opensearch/search/nori.json": "b3928abb5b5b7b4bc3d848d251b2775872cd73a069ce78e35d1ab4039f38d6db",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7"
+  },
+  "queries": {
+    "searched": 213,
+    "no_results": []
+  }
+}
+```
+
+검색 질의 파일의 해시는 기준선의 목록 파일에 적힌 기준선 검색 질의 파일의 해시(`b3928abb…`)와 같다.
+
+```
+$ grep -n '"queries/opensearch/search/baseline.json"' artifacts/runs/baseline.json
+11:    "queries/opensearch/search/baseline.json": "b3928abb5b5b7b4bc3d848d251b2775872cd73a069ce78e35d1ab4039f38d6db",
+$ sha256sum queries/opensearch/search/baseline.json queries/opensearch/search/nori.json
+b3928abb5b5b7b4bc3d848d251b2775872cd73a069ce78e35d1ab4039f38d6db  queries/opensearch/search/baseline.json
+b3928abb5b5b7b4bc3d848d251b2775872cd73a069ce78e35d1ab4039f38d6db  queries/opensearch/search/nori.json
+```
+
+색인을 만드는 데 걸린 시간은 두 번 잰 값이 40.8초와 39.4초였고, 이슈 #5와 #7의 기록에서 기준선은 5.9 ~ 8.7초였다. 이 시간은 `search.index`가 잰 「색인을 만들고 넣고 새로 고치는 데」 걸린 시간이다. 색인 시간과 지연 시간을 정해진 조건으로 재는 것은 이슈 #16이다.
+
+같은 색인에서 한 번 더 검색했을 때, 그리고 `make index INDEX=nori`로 색인을 새로 만든 뒤에 검색했을 때 모두 결과 파일의 해시와 목록 파일이 첫 실행과 같았다. 색인을 새로 만들자 색인의 uuid가 바뀌었다.
+
+```
+$ cp artifacts/runs/nori.trec <임시 폴더>/run1.trec && cp artifacts/runs/nori.json <임시 폴더>/run1.json
+$ make search INDEX=nori > /dev/null
+$ sha256sum <임시 폴더>/run1.trec artifacts/runs/nori.trec
+f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e  <임시 폴더>/run1.trec
+f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e  artifacts/runs/nori.trec
+$ diff <임시 폴더>/run1.json artifacts/runs/nori.json && echo "목록 파일 같음"
+목록 파일 같음
+$ curl -s http://127.0.0.1:9200/nori/_settings | jq -r '.nori.settings.index.uuid'
+-mXIk9YjTU2ErxOStIJI7A
+$ make index INDEX=nori
+uv run python -m search.index queries/opensearch/index/nori.json
+색인 nori: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 39.4초
+$ curl -s http://127.0.0.1:9200/nori/_settings | jq -r '.nori.settings.index.uuid'
+3S74rFKDTC-2opTiBIdmjA
+$ make search INDEX=nori
+uv run python -m search.run queries/opensearch/search/nori.json
+검색 결과 nori: 질의 213개, 결과가 100건보다 적은 질의 1개 (결과가 없는 질의 []), 검색 0.2초
+$ sha256sum artifacts/runs/nori.trec
+f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e  artifacts/runs/nori.trec
+$ diff <임시 폴더>/run1.json artifacts/runs/nori.json && echo "목록 파일 같음"
+목록 파일 같음
+```
+
+기준선의 산출물은 바뀌지 않았다. `artifacts/`에서 바뀐 것은 새 파일 두 개뿐이다.
+
+```
+$ git status --short artifacts/ && git diff --stat -- artifacts/
+?? artifacts/runs/nori.json
+?? artifacts/runs/nori.trec
+```
+
+**결과가 100건보다 적은 질의**
+
+검색 결과 파일에는 질의 213개가 모두 있고 21,259줄이다. 100건보다 적은 질의는 1202 「ATP란?」 하나이고 59건이다. 기준선에서는 100건보다 적은 질의가 23개였고, 1202는 결과가 없었다(이슈 #5 기록). nori는 이 질의를 「atp」 한 토큰으로 나누었고, 일치하는 문단의 수(`hits.total`, 관계 `eq`)가 받은 건수와 같은 59였다. 기준선의 `standard` 분석기로는 「atp」 토큰을 가진 문단이 36개였는데(이슈 #5 기록), nori는 문단 쪽에서도 조사를 떼므로 더 많은 문단이 맞는 것으로 보인다(추론이다. 59개 문단을 하나하나 보지는 않았다).
+
+```
+$ awk '{c[$1]++} END {for (q in c) if (c[q] < 100) print q, c[q]}' artifacts/runs/nori.trec
+1202 59
+$ wc -l < artifacts/runs/nori.trec && awk '{print $1}' artifacts/runs/nori.trec | sort -u | wc -l
+21259
+213
+$ curl -s -H 'Content-Type: application/json' http://127.0.0.1:9200/nori/_analyze -d '{"field":"contents","text":"ATP란?"}' | jq -c '[.tokens[].token]'
+["atp"]
+$ curl -s -H 'Content-Type: application/json' 'http://127.0.0.1:9200/nori/_search?filter_path=hits.total' -d '{"query":{"match":{"contents":"ATP란?"}},"track_total_hits":true}'
+{"hits":{"total":{"value":59,"relation":"eq"}}}
+```
+
+**결과 표**
+
+OpenSearch를 내린 상태에서 `make eval`을 두 번 실행했다. 두 번 모두 README의 해시가 같았다. nori 줄의 직전 줄이 기준선이어서 두 차이 칸의 값이 같다. 이 부분집합과 dev 질의 213개에서 nDCG@10이 0.3401에서 0.5801로 0.2400 올랐고, 95% 구간은 [+0.1950, +0.2863]이다. Recall@100은 0.6099에서 0.9546, MRR@10은 0.3871에서 0.5759가 되었다. 질의마다 무엇이 바뀌었는지는 분석하지 않았다.
+
+```
+$ make opensearch-stop
+내렸다
+$ make opensearch-status
+응답하지 않는다: http://127.0.0.1:9200
+make: *** [Makefile:54: opensearch-status] Error 1
+$ make eval && sha256sum README.md && make eval > /dev/null && sha256sum README.md
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+b91a81652fef17be689f0d487faf92a86eea3867370fb44d66573dcba549b7a7  README.md
+b91a81652fef17be689f0d487faf92a86eea3867370fb44d66573dcba549b7a7  README.md
+```
+
+ir_measures 0.4.3의 명령줄도 이 파일을 그대로 읽어 같은 값을 냈다.
+
+```
+$ uv run python -c "import ir_measures; print('ir_measures', ir_measures.__version__)"
+ir_measures 0.4.3
+$ uv run ir_measures data/miracl-ko-dev/qrels.miracl-v1.0-ko-dev.tsv artifacts/runs/nori.trec nDCG@10 R@100 RR@10
+nDCG@10	0.5801
+R@100	0.9546
+RR@10	0.5759
+```
+
+표의 값을 계산하는 동안 연 파일은 저장소 안의 다섯 개다. 이번에는 `paired_bootstrap`이 불린 상태에서 센 것이고, 두 칸을 계산하는 코드는 파일을 더 읽지 않았다.
+
+```
+$ uv run python -c "from eval.test_table import _rows_in_new_process; print(*_rows_in_new_process(\"1\")[\"events\"], sep=\"\\n\")"
+['open', '<저장소>/data/miracl-ko-dev/qrels.miracl-v1.0-ko-dev.tsv']
+['open', '<저장소>/eval/experiments/baseline.toml']
+['open', '<저장소>/artifacts/runs/baseline.trec']
+['open', '<저장소>/eval/experiments/nori.toml']
+['open', '<저장소>/artifacts/runs/nori.trec']
+```
+
+**검사가 보는 것**
+
+- `search/test_index.py`의 `test_nori_files_differ_from_baseline_only_in_the_analyzer`(새 검사, 완료 조건 1 · 2): nori 색인 설정 파일의 세 필드가 `nori` 분석기이고, 그 이름을 `standard`로 바꾸면 기준선의 색인 설정 파일과 같으며, 두 검색 질의 파일이 같다. 기준선 파일에 `analysis`가 없으므로, nori 파일에 분석기의 설정을 더하면 이 검사가 실패한다.
+- `search/test_run.py`의 `test_manifest_matches_run_file_and_inputs`(완료 조건 3): 기준선만 보던 검사를 `baseline`과 `nori` 두 이름으로 실행한다. 목록 파일의 `output`이 그 이름의 결과 파일인지도 본다. 이름은 검사 파일에 적었다. 이 검사는 입력 파일의 목록이 `search.run`의 것과 같은지 보므로, 다른 코드가 만들 목록 파일(예: 이슈 #13의 벡터 검색)까지 폴더에서 모두 돌지 않았다. `search.run`으로 새 색인을 검색하면 이 목록에 이름을 더한다.
+- `eval/test_public_tool.py`의 `test_run_file_matches_public_tool`(완료 조건 5, 검사 5): 기준선만 보던 검사를 `artifacts/runs/*.trec`의 파일마다 실행한다. 뒤의 이슈에서 생기는 검색 결과 파일에도 그대로 적용된다.
+- `search/test_queries_readme.py`(검사 6)와 `eval/test_table.py`의 1:1 대응 검사는 고치지 않았고, nori 파일이 생기자 실패했다가 `queries/README.md`의 두 줄과 실험 설정 파일을 더한 뒤 통과했다.
+
+구현하기 전에 본 출력이다. 검사마다 그 검사가 보는 파일을 만들기 직전에 받았으므로, 명령마다 저장소의 상태가 다르다. 위에서 차례로 다음과 같다.
+
+1. `eval/test_public_tool.py`: 검사를 고친 직후, nori 색인을 검색하기 전(nori 결과 파일이 없을 때). 폴더의 결과 파일을 돌므로 작은 예제와 기준선 결과 파일의 두 경우만 실행되어 통과했다.
+2. `search/test_index.py`: 새 검사를 쓴 직후, nori 파일이 하나도 없을 때.
+3. `search/test_queries_readme.py`: nori의 두 질의 파일을 만든 뒤, `queries/README.md`에 적기 전.
+4. `search/test_run.py`: 검사를 고친 직후, nori 색인을 검색하기 전(결과 파일과 목록 파일이 없을 때).
+5. `eval/test_table.py`: nori 색인을 검색한 뒤, 실험 설정 파일을 만들기 전.
+
+```
+$ uv run pytest eval/test_public_tool.py -q 2>&1 | tail -1
+2 passed in 0.49s
+$ uv run pytest search/test_index.py -q 2>&1 | grep -E "^E |passed|failed"
+E       FileNotFoundError: [Errno 2] No such file or directory: '<저장소>/queries/opensearch/index/nori.json'
+1 failed, 1 passed in 0.27s
+$ uv run pytest search/test_queries_readme.py -q 2>&1 | grep -E "^E |passed|failed" | head -5
+E       AssertionError: assert ({'opensearch...json'}, set()) == (set(), set())
+E         
+E         At index 0 diff: {'opensearch/index/nori.json', 'opensearch/search/nori.json'} != set()
+E         Use -v to get more diff
+1 failed, 2 passed in 0.25s
+$ uv run pytest search/test_run.py -q 2>&1 | grep -E "^E |passed|failed"
+E       FileNotFoundError: [Errno 2] No such file or directory: '<저장소>/artifacts/runs/nori.json'
+1 failed, 1 passed in 0.27s
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  |^FAILED|passed|failed" | head -8
+E       AssertionError: assert ['artifacts/r...aseline.trec'] == ['artifacts/r...ns/nori.trec']
+E         
+E         Right contains one more item: 'artifacts/runs/nori.trec'
+E         Use -v to get more diff
+FAILED eval/test_table.py::test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one
+1 failed, 7 passed in 2.16s
+```
+
+새 검사가 잘못된 설정 파일을 잡는지 보려고, 두 nori 파일을 한 군데씩 바꾸고 이 검사를 돌린 뒤 되돌리는 스크립트를 실행했다. 스크립트는 저장소에 넣지 않았다. 다섯 경우를 모두 잡았고, 끝난 뒤 두 파일의 해시가 실행하기 전과 같았다. 아래는 코드 검토를 반영한 뒤에 다시 실행한 출력이다.
+
+```
+$ sha256sum queries/opensearch/index/nori.json queries/opensearch/search/nori.json > <임시 폴더>/before12.sha && uv run python <임시 폴더>/mutate12.py && sha256sum -c <임시 폴더>/before12.sha && uv run pytest search/test_index.py -q | tail -1
+(샤드를 2개로 바꾼다) 1 failed, 1 passed in 0.22s
+(분석기의 설정(분해 방식)을 더한다) 1 failed, 1 passed in 0.21s
+(title의 분석기를 standard로 둔다) 1 failed, 1 passed in 0.20s
+(contents에 BM25가 아닌 유사도를 준다) 1 failed, 1 passed in 0.21s
+(검색 질의의 건수를 바꾼다) 1 failed, 1 passed in 0.21s
+queries/opensearch/index/nori.json: OK
+queries/opensearch/search/nori.json: OK
+2 passed in 0.18s
+```
+
+**코드 검토에서 고친 것**
+
+검토의 표준 축과 명세 축을 따로 실행했다. 명세 축은 막는 지적이 없다고 했고, 저장소의 파일 해시와 표의 값이 이 절과 맞는다고 적었다. 명세 축은 설치된 jar의 바이트코드로도 분해 방식과 품사 목록을 대조했다고 적었는데, 이 세션은 그 출력을 직접 보지 않았다. 고친 것은 아래와 같다.
+
+- `make rebuild INDEX=nori`처럼 명령줄에서 `INDEX`를 주면 안쪽 make에 전달되어, nori를 다시 만든 뒤 끝에 `baseline.trec`의 해시를 낸다(명세 축). `rebuild`의 안쪽 make에 `INDEX=baseline`을 주어, 이 이슈 전처럼 기준선만 다시 만들게 했다. 아래는 고치기 전과 뒤에 명령을 실행하지 않고 본 출력이다. 출력의 첫 줄(OpenSearch를 띄우는 명령의 일부)에 있던 홈 폴더의 절대 경로는 `~`로 바꾸어 옮겼다.
+
+```
+(고치기 전)
+$ make -n rebuild INDEX=nori 2>&1 | grep -E 'search\.|sha256sum'
+	cat ~/.cache/search-ranking-lab/opensearch-run/start.out; tail -n 20 ~/.cache/search-ranking-lab/opensearch-run/logs/opensearch.log 2>/dev/null; exit 1; \
+uv run python -m search.index queries/opensearch/index/nori.json
+uv run python -m search.run queries/opensearch/search/nori.json
+cd ~/.cache/search-ranking-lab && sha256sum subset/passages.jsonl
+sha256sum artifacts/runs/baseline.trec
+(고친 뒤)
+$ make -n rebuild INDEX=nori 2>&1 | grep -E 'search\.|sha256sum'
+	cat ~/.cache/search-ranking-lab/opensearch-run/start.out; tail -n 20 ~/.cache/search-ranking-lab/opensearch-run/logs/opensearch.log 2>/dev/null; exit 1; \
+uv run python -m search.index queries/opensearch/index/baseline.json
+uv run python -m search.run queries/opensearch/search/baseline.json
+cd ~/.cache/search-ranking-lab && sha256sum subset/passages.jsonl
+sha256sum artifacts/runs/baseline.trec
+```
+
+- 이 절에서 출력 없이 적었던 문장에 명령과 출력을 붙였다(표준 축): 검색 질의 파일의 해시가 기준선과 같다는 것, nori 결과 파일이 없을 때 공개 평가 도구 대조가 통과한 것, 남은 「이」가 VCP라는 것(`explain` 출력), make와 ir_measures의 판. `DISCARD`의 뜻은 풀어 쓰지 않고 Lucene 원문의 설명을 옮겼다. 계획 5절의 분석 결과를 옮겨 적었다. 토큰과 위치를 비교한 스크립트를 보였다.
+- 「정한 것」의 머리말에서 「지표를 보기 전에 적었다」를 받칠 출력이 없다는 지적(표준 축)을 받고, 다른 nori 설정으로 색인을 만들지 않았다는 것과 순서를 출력으로 보일 수 없다는 것을 적었다. 「기존 검사 세 개」는 네 개를 나누어 적었다.
+- `search/index.py`와 `search/run.py`의 머리말에 색인 이름을 모두 나열하던 것을 「예: baseline」으로 바꾸었다. 색인이 늘 때마다 코드 파일을 고치지 않게 하려는 것이다(표준 축).
+- `search/test_run.py`의 주석이 아직 없는 목록 파일의 모양을 사실처럼 적었던 것을 고쳤고, `search/test_index.py`의 도우미 이름을 `_query_file`에서 `_read_query_json`으로 바꾸었으며, `eval/test_public_tool.py`의 `RUN_FILES`를 다른 상수 옆으로 옮겼다(표준 축).
+- 위의 반영 뒤에 이 절의 변경을 표준 축 하나로 다시 검토했다(계획 9절 4번). 그 검토가 지적한 것을 고쳤다: 「정한 것」 표가 검토 뒤에 고쳐진 것을 머리말에 적었고, 구현하기 전에 본 출력마다 그때의 저장소 상태를 적었으며, 출력이 없던 「반영하기 전에도 잡았다」를 지웠고, Lucene 원문을 풀어 쓴 두 문장을 경로와 함께 인용하거나 추론으로 표시했다. `make -n rebuild`의 출력에서 빼 두었던 줄은 홈 폴더의 경로를 `~`로 바꾸어 옮겼다. 이 두 번째 반영은 다시 검토하지 않았다.
+- 고치지 않은 것: nori 검색 질의 파일은 기준선 파일과 내용이 같다(표준 축의 중복 지적). 완료 조건 1이 nori의 검색 질의 파일을 요구하고, `search.run`이 파일 이름으로 색인을 정하므로 두었다. 두 파일이 같은지는 새 검사가 본다. 검색 결과 파일이 하나도 없으면 공개 평가 도구 대조가 실패하지 않고 건너뛴다(명세 축). 목록 파일 검사가 두 이름을 적어 두고 결과 표 검사가 설정 파일과 결과 파일의 1:1 대응을 보므로 그대로 두었다.
+
+**확인하지 못한 것과 하지 않은 것**
+
+- `make rebuild`는 실행하지 않았고 nori를 넣지도 않았다(이슈 #17). 위의 `rebuild` 수정은 `make -n`으로 명령만 보았다. 원본에서 nori 결과 파일을 다시 만든 기록은 위의 「색인을 새로 만든 뒤 검색」 한 번이고, 부분집합은 다시 만들지 않았다.
+- 색인 자체의 해시는 적을 수 없어서, 기준선과 같이 부분집합 목록 파일의 해시로 색인의 입력을 가리킨다.
+- nori가 어느 질의에서 지표를 올리거나 내렸는지는 분석하지 않았다. 지표가 내려간 질의가 있는지도 세지 않았다.
+- `make search`가 멈추는 경우(이슈 #5 기록의 표)는 nori 색인으로 다시 만들어 보지 않았다. 코드는 바뀌지 않았다.
+- 이름만 적은 분석기를 OpenSearch가 빈 설정으로 만드는지는 원문에서 따라가지 않았다. 위의 비교는 dev 질의 213개에서 토큰과 위치가 같다는 것까지다. 문단 쪽 분석은 비교하지 않았다.
+
+**전체 검사와 타입 검사**
+
+OpenSearch를 띄우지 않은 상태에서, 이 절의 다른 부분을 마지막으로 고친 뒤 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 66 items
+
+eval/test_bootstrap.py ......                                            [  9%]
+eval/test_metrics.py .........                                           [ 22%]
+eval/test_public_tool.py ...                                             [ 27%]
+eval/test_run_file.py .......                                            [ 37%]
+eval/test_table.py ........                                              [ 50%]
+corpus/test_data_counts.py ...                                           [ 54%]
+corpus/test_subset.py .........                                          [ 68%]
+search/test_index.py ..                                                  [ 71%]
+search/test_queries_readme.py ...                                        [ 75%]
+search/test_run.py ..                                                    [ 78%]
+checks/test_log.py ..                                                    [ 81%]
+checks/test_public_text.py ..........                                    [ 96%]
+embed/test_speed.py ..                                                   [100%]
+
+============================== 66 passed in 5.51s ==============================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 27 source files
+```

@@ -2,10 +2,11 @@
 
 기대값은 공개 평가 도구가 계산한 값이다. 같은 판정과 같은 검색 결과를 양쪽에 넣는다.
 도구는 순위를 점수로 정하므로, 순위가 높을수록 큰 점수를 주고 같은 점수는 만들지 않는다.
-작은 예제 하나와, 저장소에 둔 기준선의 검색 결과 파일을 대조한다.
+작은 예제 하나와, 저장소에 둔 검색 결과 파일(artifacts/runs/*.trec) 하나하나를 대조한다.
 """
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import ir_measures
@@ -21,6 +22,7 @@ from eval.run_file import read_run
 TOLERANCE = 1e-12
 
 TOOL_MEASURES = {"ndcg@10": nDCG @ 10, "recall@100": R @ 100, "mrr@10": RR @ 10}
+RUN_FILES = sorted((REPO / "artifacts" / "runs").glob("*.trec"))  # 저장소에 둔 검색 결과 파일 모두
 
 QRELS = {
     "관련 문단이 3위": {"a": 1},
@@ -75,9 +77,9 @@ def test_evaluate_matches_public_tool() -> None:
     _assert_matches_tool(QRELS, RUN, QRELS, scored_run)
 
 
-def test_baseline_run_file_matches_public_tool() -> None:
+@pytest.mark.parametrize("run_path", RUN_FILES, ids=[path.name for path in RUN_FILES])
+def test_run_file_matches_public_tool(run_path: Path) -> None:
     qrels_path = REPO / "data" / "miracl-ko-dev" / "qrels.miracl-v1.0-ko-dev.tsv"
-    run_path = REPO / "artifacts" / "runs" / "baseline.trec"
     # 도구는 판정 파일과 검색 결과 파일을 직접 읽는다. 직접 만든 코드의 읽기 함수를 거치지 않는다.
     # 두 읽기 함수에는 ir_measures 0.4.3이 타입 표기를 달지 않았다
     tool_qrels = list(ir_measures.read_trec_qrels(str(qrels_path)))  # type: ignore[no-untyped-call]
