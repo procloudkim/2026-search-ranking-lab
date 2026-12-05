@@ -783,3 +783,200 @@ $ cd ~/.cache/search-ranking-lab/tmp-clone-check && make test typecheck
 ============================== 45 passed in 0.27s ==============================
 Success: no issues found in 19 source files
 ```
+
+### 이슈 #6: `make eval`과 결과 표의 기준선 한 줄 (검사 2 · 3)
+
+**정한 것 (사용자, 2026-12-05)**
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 실험 설정 파일의 형식과 위치 | `eval/experiments/`의 TOML 파일. 줄 이름(`name`), 검색 결과 파일(`run`), 비고(`note`)를 적는다 |
+| 결과 표를 README에 넣는 방법 | `make eval`이 README의 두 HTML 주석 사이를 새 표로 바꾼다. 표시 밖의 문장은 손으로 쓴다 |
+| 완료 조건 1을 보이는 방법 | `make test`에 넣는 검사 하나와 이 기록. 이 PC에는 strace가 없어서(아래) Python의 감사 훅으로 연 파일과 연결을 센다 |
+
+```
+$ command -v strace; echo "종료 코드 $?"
+종료 코드 1
+```
+
+**만든 것**
+
+- `eval/table.py`와 `make eval`: `eval/experiments/`의 설정 파일마다 검색 결과 파일과 dev 정답에서 세 지표의 평균을 계산하고(`eval/metrics.py`의 `evaluate`), README의 두 표시 사이에 표를 다시 쓴다. 줄은 설정 파일 이름의 순서로 놓는다. README에 두 표시가 차례로 있지 않으면 멈춘다.
+- `eval/experiments/baseline.toml`: 기준선 한 줄의 설정 파일. 비고에 「임시 N = 100,000으로 잰 값」을 적었다. 확정된 N으로 다시 잴 때(이슈 #10) 이 비고를 손으로 지운다. 비고와 부분집합의 N이 맞는지는 검사하지 않는다.
+- `README.md`: 결과 표, 부분집합에서 잰 값이어서 공개 순위표의 수치와 비교할 수 없다는 문장, 다시 돌리는 방법, 라이선스. 계획 6절의 나머지 절(구조 그림, 실패 사례)은 아직 쓰지 않았다.
+- `eval/test_table.py`: 검사 세 개(아래 「검사가 보는 것」).
+- `Makefile`: `eval`을 `.PHONY`에 넣었다. 저장소에 `eval/` 폴더가 있어서, 넣지 않으면 make가 명령을 건너뛴다. 빈 임시 폴더에 `eval/` 폴더와, `eval` 대상 하나만 있는 Makefile을 두고 확인했다.
+
+```
+$ make -C <임시 폴더>/phony eval
+make: 'eval' is up to date.
+```
+
+**기준선 한 줄의 값**
+
+`make eval`이 낸 기준선의 값은 이슈 #5에서 ir_measures의 명령줄이 같은 검색 결과 파일로 낸 값(nDCG@10 0.3401, R@100 0.6099, RR@10 0.3871)과 소수 넷째 자리까지 같다. 반올림하기 전의 값은 아래 「확인하지 못한 것」의 출력에 있고, 그 값을 ir_measures의 값과 1e-12까지 대조하는 것은 검사 5(`eval/test_public_tool.py`)다. 이 값은 임시 N(100,000)의 부분집합에서 잰 것이다.
+
+**실행한 명령과 출력**
+
+OpenSearch를 내린 상태에서 `make eval`을 두 번 실행했다. 두 번 모두 README의 해시가 같았다.
+
+```
+$ make opensearch-status
+응답하지 않는다: http://127.0.0.1:9200
+make: *** [Makefile:38: opensearch-status] Error 1
+$ make eval
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 | 0.6099 | 0.3871 | 임시 N = 100,000으로 잰 값 |
+$ sha256sum README.md
+73a807dca4d9a79b9aa5f047f414579c74c0efca0f0ae51279c1c3ad13d23e73  README.md
+$ make eval > /dev/null
+$ sha256sum README.md
+73a807dca4d9a79b9aa5f047f414579c74c0efca0f0ae51279c1c3ad13d23e73  README.md
+```
+
+**검사가 보는 것**
+
+- `test_readme_has_the_table_that_make_eval_makes`(검사 2): 저장소 안의 파일에서 다시 만든 표를 README의 두 표시 사이에 넣으면 README가 그대로다. 검색 결과 파일이나 설정 파일을 바꾸고 `make eval`을 실행하지 않으면 실패한다.
+- `test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one`(완료 조건 5): README의 표의 줄 수가 설정 파일의 수와 같고, 줄마다 그 설정 파일의 경로가 있다. 더해서 설정 파일이 가리키는 검색 결과 파일의 목록이 `artifacts/runs/`의 `.trec` 파일 목록과 같아야 한다. 이 부분은 완료 조건에 없고, 지표가 그대로인 실험도 표에 남긴다는 원칙 3에 맞추려고 넣었다. 표에 줄이 없는 검색 결과 파일을 저장소에 두면 실패한다.
+- `test_table_values_are_the_same_in_two_new_processes_and_read_only_repository_files`(검사 3과 완료 조건 1): 새 Python 프로세스 두 개에서 표의 값(`eval.table.rows`)을 계산하고 두 값이 같은지 본다. 두 프로세스에는 문자열의 해시 시드(`PYTHONHASHSEED`)를 1과 2로 다르게 준다. 첫 프로세스에서는 모듈을 불러온 뒤에 감사 훅(`sys.addaudithook`)을 걸어, 계산하는 동안 연 파일(`open` 이벤트)과 연결(`socket.connect` 이벤트)을 모은다. 연결이 없고 연 파일이 모두 저장소 안에 있어야 통과한다. 지금 훅이 세는 파일은 아래 세 개다.
+
+```
+$ uv run python -c "from eval.test_table import _rows_in_new_process; print(*_rows_in_new_process(\"1\")[\"events\"], sep=\"\\n\")"
+['open', '<저장소>/data/miracl-ko-dev/qrels.miracl-v1.0-ko-dev.tsv']
+['open', '<저장소>/eval/experiments/baseline.toml']
+['open', '<저장소>/artifacts/runs/baseline.trec']
+```
+
+구현하기 전에 본 실패의 출력이다.
+
+```
+$ uv run pytest eval/test_table.py -q
+E   ModuleNotFoundError: No module named 'eval.table'
+1 error in 1.98s
+```
+
+나머지 두 검사는 구현한 뒤에 써서 처음부터 통과했다. 그래서 검사가 잡아야 하는 경우를 만들어, 세 검사가 모두 있는 상태에서 실행했다. 경우마다 만든 것을 되돌린 뒤 다음 경우로 넘어갔다.
+
+| 만든 경우 | 결과 |
+|---|---|
+| `artifacts/runs/`에 설정 파일이 가리키지 않는 검색 결과 파일(`extra.trec`)을 둔다 | 1:1 검사가 실패했다 |
+| 기준선 설정 파일을 복사한 설정 파일(`extra.toml`)을 둔다 | README 검사(README에 없는 줄)와 1:1 검사가 실패했다 |
+| 설정 파일의 `run`을, 저장소 밖에 복사한 검색 결과 파일의 경로로 바꾼다 | 1:1 검사와 세 번째 검사(저장소 밖의 파일)가 실패했다 |
+| `rows`가 계산을 시작할 때 OpenSearch에 요청을 보내고 오류를 무시하게 바꾼다(서버는 내린 상태) | 세 번째 검사(연결)가 실패했다 |
+| `evaluate`의 평균을 질의 ID의 집합을 도는 순서로 더하게 바꾼다 | 잡지 못했다(아래 「확인하지 못한 것」) |
+
+```
+$ cp artifacts/runs/baseline.trec artifacts/runs/extra.trec
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  +(assert|Assertion|Right)|^FAILED|passed|failed"
+E       AssertionError: assert ['artifacts/r...aseline.trec'] == ['artifacts/r...s/extra.trec']
+E         Right contains one more item: 'artifacts/runs/extra.trec'
+FAILED eval/test_table.py::test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one
+1 failed, 2 passed in 2.41s
+$ cp eval/experiments/baseline.toml eval/experiments/extra.toml
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  +(assert|Assertion|Right)|^FAILED|passed|failed"
+E       AssertionError: assert '# 한국어 검색 순위화...ME.md`에 있다.\n' == '# 한국어 검색 순위화...ME.md`에 있다.\n'
+E       AssertionError: assert 1 == 2
+FAILED eval/test_table.py::test_readme_has_the_table_that_make_eval_makes - A...
+FAILED eval/test_table.py::test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one
+2 failed, 1 passed in 2.68s
+$ cp artifacts/runs/baseline.trec <임시 폴더>/outside.trec
+(eval/experiments/baseline.toml의 run을 "<임시 폴더>/outside.trec"으로 바꾸었다)
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  +(assert|Assertion|Right)|^FAILED|passed|failed"
+E       AssertionError: assert ['<임시 폴더>...outside.trec'] == ['artifacts/r...aseline.trec']
+E       AssertionError: assert [PosixPath('/...utside.trec')] == []
+FAILED eval/test_table.py::test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one
+FAILED eval/test_table.py::test_table_values_are_the_same_in_two_new_processes_and_read_only_repository_files
+2 failed, 1 passed in 2.42s
+(eval/table.py의 rows 첫머리에 search.index의 request("GET", "/")를 넣고 모든 예외를 무시하게 했다)
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  +(assert|Assertion|Right)|^FAILED|passed|failed"
+E       assert ["('127.0.0.1', 9200)"] == []
+FAILED eval/test_table.py::test_table_values_are_the_same_in_two_new_processes_and_read_only_repository_files
+1 failed, 2 passed in 2.61s
+(eval/metrics.py의 평균을 질의 ID의 집합을 도는 순서로 더하게 했다)
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  +(assert|Assertion|Right)|^FAILED|passed|failed"
+3 passed in 0.66s
+(되돌린 뒤)
+$ uv run pytest eval/test_table.py -q
+3 passed in 0.68s
+$ git status --short eval artifacts
+ A eval/experiments/baseline.toml
+ A eval/table.py
+ A eval/test_table.py
+```
+
+마지막의 `git status`는 바꾼 파일이 모두 되돌아갔고 새로 만든 세 파일만 남았음을 보인다(세 파일은 diff에 보이도록 `git add -N`으로 올려 두었다). pytest가 줄여 쓴 임시 폴더의 경로 한 곳도 `<임시 폴더>`로 바꾸어 적었다.
+
+**확인하지 못한 것과 기록해 둘 것**
+
+- 세 번째 검사가 순서에 기대는 계산을 잡는지는 확인하지 못했다. 평균을 질의 ID의 집합을 도는 순서로 더하게 바꾸었을 때 검사가 통과했다. 해시 시드 1 · 2 · 3 · 4에서 질의 ID를 도는 순서는 서로 달랐지만, 기준선의 질의별 값을 그 순서로 더한 세 평균은 네 시드에서 모두 같았다. 확인한 것은 이 검색 결과 파일과 이 네 순서뿐이다.
+
+```
+$ for seed in 1 2 3 4; do PYTHONHASHSEED=$seed uv run python -c "
+from corpus.subset import read_qrels
+from eval.metrics import evaluate
+from eval.run_file import read_run
+from eval.table import QRELS, REPO
+q = read_qrels(QRELS); per, _ = evaluate(q, read_run(REPO/'artifacts/runs/baseline.trec', q.keys()))
+order = list(set(per))
+print($seed, order[:3], *(repr(sum(per[x][m] for x in order)/len(per)) for m in ('ndcg@10','recall@100','mrr@10')))
+"; done
+1 ['1523', '679', '364'] 0.34009054994525295 0.609851025343983 0.3870854758178702
+2 ['252', '440', '1183'] 0.34009054994525295 0.609851025343983 0.3870854758178702
+3 ['946', '523', '1406'] 0.34009054994525295 0.609851025343983 0.3870854758178702
+4 ['1582', '608', '700'] 0.34009054994525295 0.609851025343983 0.3870854758178702
+```
+
+- 세 번째 검사의 범위: 감사 훅은 Python의 `open` 이벤트로 연 파일을 센다. 모듈을 불러오는 동안 읽는 Python과 패키지의 파일은 세지 않는다. `make eval`이 하는 일 가운데 README를 읽고 쓰는 부분(`main`)은 이 검사가 실행하지 않는다. 검사가 README를 고치지 않게 하려고 `rows`만 실행한다. `make eval`은 `uv run`으로 실행하므로, uv가 가상 환경을 맞추면서 읽는 파일도 이 검사의 대상이 아니다. 그래서 README에는 「입력으로 저장소 안의 파일만 읽는다」고 적었다.
+- README에 두 표시가 없을 때와 순서가 거꾸로일 때 `with_table`이 멈추는 것은 손으로 한 번 실행해 확인했고, 검사로 남기지 않았다. `make eval`로 실행해 보지는 않았다.
+
+```
+$ uv run python -c "from eval.table import with_table; with_table('# 표시가 없는 README\n', '| 표 |\n')"; echo "종료 코드 $?"
+README.md에 <!-- make eval이 이 줄부터 「결과 표 끝」까지 다시 쓴다 -->와 <!-- 결과 표 끝 -->가 차례로 있어야 한다.
+종료 코드 1
+$ uv run python -c "from eval.table import with_table, END, START; with_table(END + '\n' + START + '\n', '| 표 |\n')"; echo "종료 코드 $?"
+README.md에 <!-- make eval이 이 줄부터 「결과 표 끝」까지 다시 쓴다 -->와 <!-- 결과 표 끝 -->가 차례로 있어야 한다.
+종료 코드 1
+```
+
+**코드 검토에서 고친 것**
+
+검토의 표준 축은 `CODING_STANDARDS.md`의 「출력」과 「잰 범위」를 인용했다(회고에서 남긴 확인 항목).
+
+- 이 절에서 출력 없이 쓴 문장(되돌린 뒤의 통과, strace가 없다는 것, 훅이 세는 파일)에 출력을 넣었다. 변이 확인은 세 검사가 모두 있는 상태에서 명령과 함께 다시 실행했다. 처음 기록한 출력은 세 번째 검사를 쓰기 전의 것이어서 검사가 두 개만 돌았다.
+- 손으로 확인한 표시 검사의 주어를 `make eval`에서 `with_table`로 좁혔다. README의 「저장소 밖의 파일을 읽지 않는다」를 「입력으로 저장소 안의 파일만 읽는다」로 좁혔다.
+- 세 번째 검사의 이름을 실제로 실행하는 범위에 맞게 바꾸었다. 자식 프로세스가 연 상대 경로를 부모의 작업 폴더가 아니라 자식의 작업 폴더(저장소)를 기준으로 풀게 고쳤다.
+- 줄의 타입에 이름(`Row`)을 붙였고, `zip`에 `strict=True`를 넣었다.
+- 검토의 명세 축은 검색 결과 파일까지 1:1로 묶는 부분이 완료 조건에 없다고 지적했다. 원칙 3에 맞추려고 남기고, 검사의 주석과 이 기록에 그 이유를 적었다.
+
+**전체 검사와 타입 검사**
+
+OpenSearch를 내린 상태에서 실행했다.
+
+```
+$ make test
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks
+collected 48 items
+
+eval/test_metrics.py .........                                           [ 18%]
+eval/test_public_tool.py ..                                              [ 22%]
+eval/test_run_file.py .......                                            [ 37%]
+eval/test_table.py ...                                                   [ 43%]
+corpus/test_data_counts.py ...                                           [ 50%]
+corpus/test_subset.py .........                                          [ 68%]
+search/test_index.py .                                                   [ 70%]
+search/test_queries_readme.py ...                                        [ 77%]
+search/test_run.py .                                                     [ 79%]
+checks/test_public_text.py ..........                                    [100%]
+
+============================== 48 passed in 2.74s ==============================
+$ make typecheck
+uv run mypy eval corpus search checks
+Success: no issues found in 21 source files
+```

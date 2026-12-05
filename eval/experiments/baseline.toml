@@ -1,0 +1,6 @@
+# 결과 표의 한 줄(docs/00-PLAN.md 원칙 2). make eval이 이 파일 하나로 표의 한 줄을 만든다.
+# 검색 결과 파일을 만든 설정(색인 설정, 검색 질의, 부분집합)은 그 목록 파일 artifacts/runs/baseline.json에 해시와 함께 있다.
+name = "BM25 기준선 (형태소 분석 없음)"
+run = "artifacts/runs/baseline.trec"
+# 부분집합의 N은 임시 값이다(계획 4.1절 3번). 확정된 N으로 다시 잴 때(이슈 #10) 이 비고를 지운다.
+note = "임시 N = 100,000으로 잰 값"

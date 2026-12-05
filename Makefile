@@ -1,4 +1,4 @@
-.PHONY: test typecheck subset opensearch-start opensearch-status opensearch-stop index search
+.PHONY: test typecheck eval subset opensearch-start opensearch-status opensearch-stop index search
 
 # OpenSearch 배포본과 데이터 폴더는 저장소 밖에 둔다(docs/00-PLAN.md 4.1절 14번).
 OPENSEARCH_HOME := $(HOME)/.cache/search-ranking-lab/opensearch/opensearch-3.10.1
@@ -10,6 +10,11 @@ test:
 
 typecheck:
 	uv run mypy eval corpus search checks
+
+# 저장소 안의 검색 결과 파일과 dev 정답에서 README의 결과 표를 다시 만든다(docs/00-PLAN.md 4.1절 12번).
+# eval/ 폴더가 있으므로 .PHONY에 넣지 않으면 make가 이 명령을 건너뛴다.
+eval:
+	uv run python -m eval.table
 
 subset:
 	uv run python -m corpus.subset

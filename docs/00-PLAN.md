@@ -171,7 +171,7 @@ MIRACL 한국어:
 ## 6. 산출물
 
 - `README.md`: 풀려는 문제 → 구조 그림 → 결과 표(기법과 기술별 전후) → 실패 사례(지표가 낮은 질의와 그 원인) → 다시 돌리는 방법 → 한계.
-- `eval/`: 지표 코드와 검사, 검색 결과 파일을 쓰고 읽는 코드(`eval/run_file.py`), 실험 설정 파일, 결과 표를 만드는 스크립트.
+- `eval/`: 지표 코드와 검사, 검색 결과 파일을 쓰고 읽는 코드(`eval/run_file.py`), 실험 설정 파일(`eval/experiments/`의 TOML 파일. 파일 하나가 결과 표의 한 줄이다), 결과 표를 만드는 스크립트(`eval/table.py`). `make eval`이 README의 두 표시 사이에 결과 표를 다시 쓴다.
 - `queries/`: 모든 질의문과 그 색인 문서(4.1절 8번).
 - `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다.
 - `corpus/`: 말뭉치 부분집합을 만드는 코드와 검사, 부분집합의 설정 파일(`corpus/subset.toml`: N과 시드). `make subset`으로 실행한다.
