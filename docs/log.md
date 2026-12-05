@@ -1803,3 +1803,90 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 24 source files
 ```
+
+### 이슈 #10: 확정된 N으로 부분집합과 기준선 다시 산출
+
+이슈 #9에서 사용자가 N을 0단계의 임시 값과 같은 100,000으로 확정했다. 그래서 부분집합과 기준선을 다시 만들지 않았고(계획 4.1절 3번), 「임시」 표시만 지웠다. `make subset`, `make index`, `make search`, `make rebuild`는 실행하지 않았다.
+
+**고친 것**
+
+- `eval/experiments/baseline.toml`: 비고(`note = "임시 N = 100,000으로 잰 값"`)와 그 위의 주석을 지웠다. `make eval`로 README 결과 표의 기준선 줄을 다시 만들어 비고 칸이 비었다.
+- `corpus/subset.toml`: 「지금 값은 임시 값이고 1단계에서 확정한다」라는 주석을 확정한 날짜와 이슈로 바꾸었다. 값(`n = 100000`, `seed = 2026`)은 그대로다.
+- `README.md`: 결과 표 아래의 「N = 100,000은 임시 값이고, N을 확정하면 부분집합과 기준선을 다시 잰다」를 N과 부분집합의 크기(112,601문단), 설정 파일의 위치로 바꾸었다. 이 문장은 `make eval`이 다시 쓰는 범위 밖이어서 손으로 고쳤다.
+- `docs/00-PLAN.md`: 4.1절 3번의 「이슈 #10에서 지운다」를 지웠다고 고쳤다. 3절 0단계 줄의 「임시 N으로 잰 값이라고 표시한다」 뒤에 이슈 #10에서 표시를 지웠다고 덧붙였다(코드 검토의 지적).
+- `corpus/test_subset.py`: 검사의 주석에서 「N은 1단계에서 바뀐다」를 지웠다(코드 검토의 지적). 검사 자체는 N을 키울 때의 규칙(계획 4.1절 3번)을 보므로 그대로 두었다.
+- 이 기록보다 앞선 절의 「임시 N」은 그때의 상태를 적은 것이어서 고치지 않았다.
+
+**기준선이 N = 100,000의 부분집합에서 잰 것인지**
+
+부분집합의 목록 파일에 적힌 N이 100,000이고, 기준선의 목록 파일이 입력으로 적은 부분집합 목록 파일의 해시와 검색 결과 파일의 해시가 지금 저장소의 파일과 같다. 두 목록 파일은 `corpus/subset.toml`과 `eval/experiments/baseline.toml`의 해시를 적지 않으므로, 이번에 고친 두 파일은 목록 파일과 산출물에 영향을 주지 않는다. `git diff --stat -- artifacts/`는 아무것도 내지 않았다.
+
+```
+$ sha256sum artifacts/subset.json artifacts/runs/baseline.trec
+e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7  artifacts/subset.json
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  artifacts/runs/baseline.trec
+$ grep -E '"sha256"|"artifacts/subset.json"' artifacts/runs/baseline.json
+  "sha256": "de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7"
+$ python3 -c "import json;print(json.load(open('artifacts/subset.json'))['n'])"
+100000
+$ grep -c toml artifacts/subset.json artifacts/runs/baseline.json
+artifacts/subset.json:0
+artifacts/runs/baseline.json:0
+$ git diff --stat -- artifacts/ && echo "artifacts 변경 없음"
+artifacts 변경 없음
+```
+
+**`make eval`**
+
+두 번 실행했고, 두 번 모두 README의 해시가 같았다. 세 지표는 이슈 #6의 기록과 같고 비고 칸만 비었다.
+
+```
+$ make eval && sha256sum README.md && make eval && sha256sum README.md
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 | 0.6099 | 0.3871 |  |
+cfcce12af861375a9abc2eb3a9c7c12c01fe8aeb8932f6d5c48b4ee20814bc5c  README.md
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 | 0.6099 | 0.3871 |  |
+cfcce12af861375a9abc2eb3a9c7c12c01fe8aeb8932f6d5c48b4ee20814bc5c  README.md
+```
+
+**확인하지 못한 것**
+
+- 원본에서 부분집합과 기준선을 다시 만들어 해시를 대조하지는 않았다. 위의 확인은 저장소 안의 목록 파일끼리 맞는지를 본 것이다. 원본에서 다시 만드는 기록은 이슈 #7에 있고, 1단계의 `make rebuild`는 이슈 #17에서 실행한다.
+- 새 검사는 넣지 않았다. 비고가 없는 설정 파일로 표를 만드는 경로는 기존 검사(`eval/test_table.py`의 README 대조)가 지금의 설정 파일로 지난다(아래 「전체 검사와 타입 검사」의 `eval/test_table.py ...`).
+
+**전체 검사와 타입 검사**
+
+OpenSearch를 띄우지 않은 상태에서, 이 절의 다른 부분을 마지막으로 고친 뒤 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 50 items
+
+eval/test_metrics.py .........                                           [ 18%]
+eval/test_public_tool.py ..                                              [ 22%]
+eval/test_run_file.py .......                                            [ 36%]
+eval/test_table.py ...                                                   [ 42%]
+corpus/test_data_counts.py ...                                           [ 48%]
+corpus/test_subset.py .........                                          [ 66%]
+search/test_index.py .                                                   [ 68%]
+search/test_queries_readme.py ...                                        [ 74%]
+search/test_run.py .                                                     [ 76%]
+checks/test_public_text.py ..........                                    [ 96%]
+embed/test_speed.py ..                                                   [100%]
+
+============================== 50 passed in 1.63s ==============================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 24 source files
+```

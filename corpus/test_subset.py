@@ -31,7 +31,7 @@ def test_selection_does_not_depend_on_input_order() -> None:
 
 
 def test_larger_n_keeps_the_passages_of_smaller_n() -> None:
-    # N은 1단계에서 바뀐다. N을 키워도 앞서 뽑은 문단은 그대로 남는다.
+    # N을 키워도 앞서 뽑은 문단은 그대로 남는다(계획 4.1절 3번).
     passage_ids = [f"p{i}" for i in range(10)]
 
     small = select_passages(passage_ids, {"p7"}, n=3, seed=7)
