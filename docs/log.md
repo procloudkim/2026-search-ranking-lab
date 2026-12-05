@@ -2729,7 +2729,7 @@ b91a81652fef17be689f0d487faf92a86eea3867370fb44d66573dcba549b7a7  README.md
 
 - `make rebuild`는 실행하지 않았고 nori를 넣지도 않았다(이슈 #17). 위의 `rebuild` 수정은 `make -n`으로 명령만 보았다. 원본에서 nori 결과 파일을 다시 만든 기록은 위의 「색인을 새로 만든 뒤 검색」 한 번이고, 부분집합은 다시 만들지 않았다.
 - 색인 자체의 해시는 적을 수 없어서, 기준선과 같이 부분집합 목록 파일의 해시로 색인의 입력을 가리킨다.
-- 질의별 변화는 이슈를 닫은 뒤 아래 「질의별 변화」에 더했다. 내린 질의 24개 가운데 원인을 본 것은 네 개다. README의 「실패 사례」 절(계획 6절)은 쓰지 않았고, 맡은 이슈가 아직 없다(아래 「회고: 이슈 #12 세션」).
+- 질의별 변화는 이슈를 닫은 뒤 아래 「질의별 변화」에 더했다. 내린 질의 24개 가운데 원인을 본 것은 네 개다. README의 「실패 사례」 절(계획 6절)은 쓰지 않았고, 회고 뒤에 발행한 이슈 #25가 맡는다(아래 「회고: 이슈 #12 세션」).
 - `make search`가 멈추는 경우(이슈 #5 기록의 표)는 nori 색인으로 다시 만들어 보지 않았다. 코드는 바뀌지 않았다.
 - 이름만 적은 분석기를 OpenSearch가 빈 설정으로 만드는지는 원문에서 따라가지 않았다. 위의 비교는 dev 질의 213개에서 토큰과 위치가 같다는 것까지다. 문단 쪽 분석은 비교하지 않았다.
 
@@ -2875,7 +2875,7 @@ checks/test_log.py ..                                                    [ 81%]
 checks/test_public_text.py ..........                                    [ 96%]
 embed/test_speed.py ..                                                   [100%]
 
-============================== 66 passed in 5.37s ==============================
+============================== 66 passed in 5.58s ==============================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
@@ -2892,7 +2892,7 @@ Success: no issues found in 27 source files
 
 **정하지 않은 것 (사용자가 정한다)**
 
-- 「실패 사례」를 맡을 이슈: 본문 초안을 저장소 밖에 쓰고 공개 글 검사를 실행했다(아래 출력). 발행하지 않았다(이슈는 사용자가 지시할 때만 발행한다). 새 규칙 「미룬 일의 주인」에 따라, 이슈 #12 절의 「실패 사례」 줄은 사용자가 이슈를 발행할 때까지 주인이 없는 줄로 남는다. 계획 6절의 README 구성 가운데 맡은 이슈가 없는 것은 「구조 그림」과 「실패 사례」다. 「한계」는 이슈 #13이 한 줄을 맡고, 「풀려는 문제」는 README의 첫머리에 한 문장이 있다. 아래는 본문에서 README를 언급하는 이슈를 찾은 명령과 출력이다. 열린 세 이슈의 본문에서 README를 언급하는 줄은 #14 · #16의 지연 시간 표와 #13의 한계 한 줄이었다. 그 줄을 낸 명령의 출력은 길어서 옮기지 않았다. 2단계 이슈(#18 ~ #24)의 본문은 아직 자리표시다(이슈 #10 회고). 이슈 24개 모두의 본문에서 「구조 그림」과 「실패 사례」를 찾았고, 나오는 이슈가 없었다(아래 출력의 마지막 두 명령).
+- 「실패 사례」를 맡을 이슈: 본문 초안을 저장소 밖에 쓰고 공개 글 검사를 실행했다(아래 출력). 이 회고를 커밋할 때는 발행하지 않았고, 그 뒤 사용자의 지시로 이슈 #25로 발행했다(아래 「회고 뒤에 정한 것」). 계획 6절의 README 구성 가운데 맡은 이슈가 없는 것은 「구조 그림」과 「실패 사례」다. 「한계」는 이슈 #13이 한 줄을 맡고, 「풀려는 문제」는 README의 첫머리에 한 문장이 있다. 아래는 본문에서 README를 언급하는 이슈를 찾은 명령과 출력이다. 열린 세 이슈의 본문에서 README를 언급하는 줄은 #14 · #16의 지연 시간 표와 #13의 한계 한 줄이었다. 그 줄을 낸 명령의 출력은 길어서 옮기지 않았다. 2단계 이슈(#18 ~ #24)의 본문은 아직 자리표시다(이슈 #10 회고). 이슈 24개 모두의 본문에서 「구조 그림」과 「실패 사례」를 찾았고, 나오는 이슈가 없었다(아래 출력의 마지막 두 명령).
 - 질의별로 오른 · 내린 · 같은 질의의 수를 `make eval`이 결과 표와 함께 내게 하는 것: 이슈 #11에서 정한 표의 형식과 그 검사를 바꾸므로 하지 않았다.
 - 작업 기록에 붙일 명령 출력을 경로를 바꾼 모양으로 내는 작은 도구: 만들지 않았다. 이 세션에서 첫 표준 검토가 지적한 다섯 곳은 명령 없이 쓴 문장이어서, 이 도구로는 막히지 않는다. 경로가 새는 것은 `checks.public_text`가 이미 막는다.
 - `ready-for-agent` 티켓에서 검사 지점을 사용자에게 묻지 않고 정하는 것: `/implement`가 부르는 TDD 스킬(`mattpocock-skills` 1.3.1 플러그인의 `skills/engineering/tdd/SKILL.md`)은 "Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam."라고 적는다. 이 세션은 라벨을 근거로 묻지 않았고 그 사실을 이슈 #12 절에 적었다.
@@ -2919,6 +2919,47 @@ $ uv run python -m checks.public_text issue <임시 폴더>/ticket-failure-cases
 **검토**
 
 이 회고의 변경(이슈 #12 절의 「질의별 변화」를 포함한다)을 표준 축 하나로 한 번 검토했고, 지적한 것을 고쳤다. 주요 지적은 출력 없이 쓴 문장(초안의 공개 글 검사), 1f5cf50이 다시 받은 범위를 넘겨 적은 문장(색인은 다시 만들지 않았다), 원인을 사실처럼 적은 문장(`DISCARD`), 이 절과 이슈 #11 회고를 잘못 옮긴 문장, 새 규칙 두 줄의 모호한 문구였다. 「실패 사례」의 주인이 없다는 지적은 문장으로 고칠 수 없어서 사용자에게 올렸다. 고친 것은 작업 기록과 검토 기준의 문장뿐이어서 다시 받을 출력은 두 절의 마지막 검사 출력이다. 고친 뒤 계획 9절 4번이 정한 재검토는 하지 않았다. advisor가 제안한 순서가 검토를 한 번으로 두었기 때문이다.
+
+**회고 뒤에 정한 것 (사용자, 2026-12-05)**
+
+위의 「정하지 않은 것」을 보고 사용자가 정했다.
+
+- 「실패 사례」 티켓을 발행한다: 이슈 #25로 발행했다. 본문에 아래 「검사 지점」 절을 넣었고, 사용자가 그 절을 승인하기 전이어서 라벨은 `needs-triage`다. GitHub의 의존 관계로 #15에 막혀 있다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다.
+- `ready-for-agent` 티켓의 검사 지점은 반드시 고친다: `docs/agents/triage-labels.md`에 규칙을 더했다. 티켓 본문에 「검사 지점」 절을 두고, 사용자가 그 절까지 승인한 티켓에만 `ready-for-agent`를 붙이며, `/implement`는 그 절의 검사 지점을 합의된 것으로 쓴다. 열린 티켓 #13 ~ #17에는 아직 이 절이 없다.
+- `make eval`의 질의별 수는 고친다: 사용자는 재귀적 자가 개선으로 고치고, 매우 중요한 것이어서 지표와 수치로 냉철하게 검수해야 한다고 했다. 수치로 검수할 조건(세 수의 합, nori 줄의 값, 기존 표의 해시, 공개 평가 도구로 따로 센 수, 두 프로세스)을 넣은 티켓 초안을 썼고, 발행하지 않았다. 「재귀적 자가 개선」의 뜻은 사용자에게 물었다.
+
+```
+$ uv run python -m checks.public_text issue <임시 폴더>/ticket-failure-cases.md && gh issue create --title "[1단계] README의 실패 사례: 지표가 낮은 질의와 그 원인" --body-file <임시 폴더>/ticket-failure-cases.md --label needs-triage
+https://github.com/procloudkim/2026-search-ranking-lab/issues/25
+$ diff <(gh issue view 25 --json body --jq .body) <임시 폴더>/ticket-failure-cases.md && echo "본문 같음"
+22d21
+< 
+$ gh api --method POST repos/procloudkim/2026-search-ranking-lab/issues/25/dependencies/blocked_by -F issue_id=6770435140 --jq '.number'
+25
+$ gh api repos/procloudkim/2026-search-ranking-lab/issues/25/dependencies/blocked_by --jq '[.[].number]'
+[15]
+$ uv run python -m checks.public_text issue <임시 폴더>/ticket-make-eval-counts.md && echo "초안 공개 글 검사 통과"
+초안 공개 글 검사 통과
+```
+
+사용자는 기록용 도구를 만들지 않은 이유와 hook이 없는지도 물었다. 저장소에는 git hook이 두 개 있다(`pre-commit`은 `make test typecheck`, `commit-msg`는 `checks.public_text`). 전역 설정과 저장소 설정에는 Claude Code의 hook이 없다. 이 세션의 세 번의 표준 검토가 지적한 위반 16건(5건, 4건, 7건)을 무엇이 잡을 수 있었는지로 나누었다. 이 분류는 이 세션의 판단이고, 검사를 만들어 돌려 본 것이 아니다.
+
+| 종류 | 건수 | 기존 git hook | 기록용 도구 | 주장 낱말 ↔ 출력 검사 |
+|---|---|---|---|---|
+| 출력 없이 쓴 주장 | 6 | 0 | 0 | 많아야 3 (「통과」 「같다」를 쓴 문장) |
+| 사실과 다르거나 서로 어긋난 문장 | 5 | 0 | 0 | 0 |
+| 인용과 추론의 표시 | 4 | 0 | 0 | 0 |
+| 미룬 일의 주인 | 1 | 0 | 0 | 0 |
+
+```
+$ ls .githooks
+commit-msg
+pre-commit
+$ jq -c '.hooks // {} | keys' ~/.claude/settings.json
+[]
+$ jq -c '.hooks // {} | keys' .claude/settings.local.json
+[]
+```
 
 **이슈 #11 회고에서 남긴 확인**
 
@@ -2963,7 +3004,7 @@ checks/test_log.py ..                                                    [ 81%]
 checks/test_public_text.py ..........                                    [ 96%]
 embed/test_speed.py ..                                                   [100%]
 
-============================== 66 passed in 5.25s ==============================
+============================== 66 passed in 5.58s ==============================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
