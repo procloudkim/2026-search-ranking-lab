@@ -1003,6 +1003,7 @@ Success: no issues found in 21 source files
 | 정할 것 | 고른 것 |
 |---|---|
 | `make rebuild`가 OpenSearch를 다루는 방법 | 첫 단계로 `make opensearch-start`를 실행한다. 이미 떠 있으면 그대로 쓰고, 끝난 뒤에도 내리지 않는다 |
+| 완료 조건 2번(단계별 산출물 해시)의 상자 | 채운다. 색인 단계에는 해시를 잴 파일이 없으므로, 문서 수와 uuid와 색인의 입력 해시를 적었다고 닫는 댓글에 밝힌다 |
 
 **만든 것**
 
@@ -1081,7 +1082,7 @@ $ uv run python -c "from eval.table import rows; print(*(mean for _, _, mean in 
 | 단계 | 명령 | 걸린 시간 (real) | 산출물과 해시 |
 |---|---|---|---|
 | 부분집합 | `make subset` | 11.6초 | `~/.cache/search-ranking-lab/subset/passages.jsonl` `15b511b1…`, 목록 파일 `artifacts/subset.json` `e849a364…` |
-| 색인 | `make index` | 8.8초 | 색인 `baseline`(문서 112,601개, uuid `rHYTszr-SbOpZp-p_Zq44A`). 색인에는 해시를 잴 파일이 없어서 문서 수와 uuid를 적는다. uuid는 색인을 만들 때마다 새로 정해지므로 대조할 값이 아니다 |
+| 색인 | `make index` | 8.8초 | 색인 `baseline`(문서 112,601개, uuid `rHYTszr-SbOpZp-p_Zq44A`). 색인에는 해시를 잴 파일이 없어서 문서 수와 uuid, 입력인 색인 설정 파일 `c236d19c…`와 부분집합의 목록 파일 `e849a364…`의 해시를 적는다. uuid는 색인을 만들 때마다 새로 정해지므로 대조할 값이 아니다 |
 | 검색 | `make search` | 1.0초 | `artifacts/runs/baseline.trec` `de30cdd5…`, 목록 파일 `artifacts/runs/baseline.json` `47bd06ed…` |
 
 ```
@@ -1185,14 +1186,23 @@ $ uv run python -c "from eval.table import rows; print(*(mean for _, _, mean in 
 {'ndcg@10': 0.34009054994525295, 'recall@100': 0.609851025343983, 'mrr@10': 0.3870854758178702}
 ```
 
-목록 파일에 적힌 산출물의 해시와 OpenSearch의 판이다.
+목록 파일에 적힌 산출물의 해시, OpenSearch의 판, 검색 결과 파일의 입력 해시다. 색인은 이 입력 가운데 색인 설정 파일과 부분집합의 목록 파일로 가리킨다(이슈 #5의 기록과 같은 방법).
 
 ```
 $ jq -c "{output, sha256}" artifacts/subset.json artifacts/runs/baseline.json
 {"output":"subset/passages.jsonl","sha256":"15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e"}
 {"output":"artifacts/runs/baseline.trec","sha256":"de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5"}
-$ jq -c .opensearch artifacts/runs/baseline.json
-{"version":"3.10.1","lucene":"10.6.0"}
+$ jq .opensearch,.inputs artifacts/runs/baseline.json
+{
+  "version": "3.10.1",
+  "lucene": "10.6.0"
+}
+{
+  "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8",
+  "queries/opensearch/index/baseline.json": "c236d19c84d34a8fe55a35a205650a4f8062a447745e03cabbe8c2671f569661",
+  "queries/opensearch/search/baseline.json": "b3928abb5b5b7b4bc3d848d251b2775872cd73a069ce78e35d1ab4039f38d6db",
+  "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7"
+}
 ```
 
 **0단계의 완료 검사 (검사 1 · 2 · 3 · 5 · 6)**
@@ -1239,7 +1249,7 @@ search/test_queries_readme.py::test_queries_readme_matches_actual_files PASSED [
 
 **전체 검사와 타입 검사**
 
-0단계 검사 다음에 `make opensearch-stop`으로 서버를 내렸고(출력 「내렸다」), 코드 검토의 지적을 고친 뒤 서버가 내려간 상태에서 다시 실행했다.
+0단계 검사 다음에 `make opensearch-stop`으로 서버를 내렸고(출력 「내렸다」), 이 절을 마지막으로 고친 뒤 서버가 내려간 상태에서 다시 실행했다.
 
 ```
 $ make test typecheck
@@ -1262,7 +1272,7 @@ search/test_queries_readme.py ...                                        [ 77%]
 search/test_run.py .                                                     [ 79%]
 checks/test_public_text.py ..........                                    [100%]
 
-============================== 48 passed in 2.86s ==============================
+============================== 48 passed in 3.29s ==============================
 uv run mypy eval corpus search checks
 Success: no issues found in 21 source files
 ```
@@ -1273,3 +1283,14 @@ Success: no issues found in 21 source files
 - 실제 `make rebuild`에서 중간 단계가 실패하는 경우는 확인하지 못했다. 실패하면 멈춘다는 것은 위의 임시 Makefile에서만 보았다.
 - 서버가 이미 떠 있을 때 `make rebuild`가 그 서버를 그대로 쓰는 경로는 확인하지 못했다. 이번 실행은 서버가 내려간 상태에서 시작했다. `make opensearch-start`만 따로 실행했을 때 「이미 떠 있다」로 끝난 것은 이슈 #4의 기록에 있다.
 - 다시 만들기 전 색인의 uuid는 서버가 내려가 있어서 확인하지 못했다.
+
+**코드 검토에서 고친 것**
+
+검토의 표준 축은 `CODING_STANDARDS.md`의 「출력」, 「잰 범위」, 「확인하지 못한 것」을 인용했다.
+
+- 출력 없이 쓴 문장에 출력을 넣었다: dash에서 `time`의 형식이 다르다는 것(`make default`), 검색 결과 파일의 해시가 목록 파일의 값과 같다는 것(`jq`), `make rebuild`의 종료 코드를 낸 명령.
+- 걸린 시간에 잰 범위(임시 N의 부분집합, OpenSearch 3.10.1, 이 PC에서 한 번)를 적었다. 실행 전후의 상태를 잰 명령이 손으로 실행한 것임을 밝혔다.
+- 색인 줄에 uuid와 입력 해시를 적었다. 검사 3의 줄에 검사가 실제로 실행하는 범위를 적었다.
+- 「확인하지 못한 것」에 이미 떠 있는 서버를 쓰는 경로와 다시 만들기 전 색인의 uuid를 더하고, 그 목록의 문장을 「확인하지 못했다」로 맞추었다.
+- 검토는 `make rebuild`가 검색 결과 파일의 이름(`baseline.trec`)을 직접 적는다고 지적했다. `make search`도 기준선 하나만 만들고, 지금 고치면 위에 기록한 실행과 `Makefile`이 달라지므로 그대로 두었다. 검색 결과 파일이 늘어나는 단계에서 함께 고친다.
+- 검토의 명세 축은 README의 「다시 돌리는 방법」에 `make rebuild`가 없다고 적었다. 이 이슈의 완료 조건에 없어서 고치지 않았다.
