@@ -4,7 +4,7 @@ import socket
 
 import pytest
 
-from checks.public_text import find_violations, repo_violations
+from checks.public_text import HOST_CHECKED, find_violations, repo_violations
 from corpus.subset import REPO
 
 
@@ -13,7 +13,6 @@ from corpus.subset import REPO
     [
         ("docs", "출력: /home/someone/.cache/x", "개인 경로"),
         ("docs", r"C:\Users\someone\Documents", "개인 경로"),
-        ("docs", f"{REPO}/docs/log.md", "저장소 경로"),
         ("commit", "노드 DESKTOP-ABC1234에서 실행했다", "호스트 이름"),
         ("docs", "포트폴리오에 넣는다", "일자리"),
         ("readme", "대규모 데이터", "주장 경계"),
@@ -24,6 +23,12 @@ def test_find_violations_finds_each_rule(scope: str, text: str, rule: str) -> No
     assert [found for _, found, _ in find_violations(text, scope)] == [rule]
 
 
+def test_find_violations_finds_the_repository_path() -> None:
+    # 저장소가 홈 폴더 아래에 있으면 개인 경로에도 맞는다(GitHub Actions의 작업 폴더가 그렇다)
+    assert "저장소 경로" in [rule for _, rule, _ in find_violations(f"{REPO}/docs/log.md", "docs")]
+
+
+@pytest.mark.skipif(not HOST_CHECKED, reason="이름이 짧거나 localhost여서 규칙이 이 이름을 보지 않는다")
 def test_find_violations_finds_this_hosts_name() -> None:
     assert [rule for _, rule, _ in find_violations(socket.gethostname(), "commit")] == ["호스트 이름"]
 

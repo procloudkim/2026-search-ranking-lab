@@ -24,13 +24,12 @@ from pathlib import Path
 from corpus.subset import REPO
 
 _HOST = socket.gethostname()
+# 이름이 짧거나 흔하면 아무 글에나 맞으므로 그때는 Windows의 기본 이름 형식만 본다
+HOST_CHECKED = len(_HOST) >= 6 and _HOST != "localhost"
 RULES = {
     "개인 경로": re.compile(r"/home/[\w.-]+|/Users/[\w.-]+|[A-Za-z]:\\Users\\"),
     "저장소 경로": re.compile(re.escape(str(REPO))),
-    # 이름이 짧거나 흔하면 아무 글에나 맞으므로 그때는 Windows의 기본 이름 형식만 본다
-    "호스트 이름": re.compile(
-        r"DESKTOP-[A-Z0-9]{7}" + (f"|{re.escape(_HOST)}" if len(_HOST) >= 6 and _HOST != "localhost" else "")
-    ),
+    "호스트 이름": re.compile(r"DESKTOP-[A-Z0-9]{7}" + (f"|{re.escape(_HOST)}" if HOST_CHECKED else "")),
     "일자리": re.compile(r"입사|구직|취업|채용|이력서|면접|포트폴리오|(?i:portfolio)"),
     "주장 경계": re.compile(r"운영|실사용자|프로덕션|대규모"),
 }

@@ -742,7 +742,7 @@ $ curl -s 'http://127.0.0.1:9200/_cluster/health?wait_for_status=green&timeout=3
 | `docs/agents/issue-tracker.md` | 이슈의 댓글과 닫는 댓글을 파일로 쓰고, `checks.public_text`로 검사한 뒤 `--body-file`로 단다. 파일이 없거나 규칙에 걸리면 닫기까지 가지 않는다 |
 | `checks/public_text.py`와 그 검사 | `AGENTS.md`의 공개 글 규칙(주장의 경계를 넘는 낱말, 일자리에 관한 낱말, 개인 경로, 저장소의 절대 경로, 호스트 이름)을 규칙마다 `AGENTS.md`가 정한 범위에서 검사한다. `make test`가 README와 `docs/`를 검사한다. 이 PC의 저장소 경로와 호스트 이름은 파일에 적지 않고 실행할 때 알아낸다 |
 | `.githooks/pre-commit`, `.githooks/commit-msg` | 커밋 전에 `make test`와 `make typecheck`를 실행하고, 커밋 메시지를 검사한다. `git config core.hooksPath .githooks`로 이 저장소에 연결했다 |
-| `.github/workflows/check.yml` | 첫 push 뒤에 OpenSearch 없이 `make test typecheck`를 실행한다. `actions/checkout`은 v7, `astral-sh/setup-uv`는 v10을 쓴다(2026-12-05에 GitHub API로 본 최신 판의 주 번호). push하기 전이어서 실행해 보지 못했다 |
+| `.github/workflows/check.yml` | 첫 push 뒤에 OpenSearch 없이 `make test typecheck`를 실행한다. `actions/checkout@v7`과 `astral-sh/setup-uv@v10.4.2`를 쓴다. 두 태그가 있는 것은 GitHub API로 확인했다(`setup-uv`에는 `v10` 태그가 없어서 전체 판 번호를 적었다). push하기 전이어서 GitHub에서 실행해 보지는 못했고, 홈 폴더 아래에 복제한 곳에서 같은 명령을 실행했다(아래) |
 | `CODING_STANDARDS.md` | 작업 기록과 계획의 근거 칸을 쓰는 규칙을, 코드 검토의 표준 축이 읽는 한 곳에 둔다 |
 
 각 장치가 막는지 실제로 만들어 확인했다. 확인하는 동안 커밋은 만들어지지 않았다(마지막 커밋이 그대로였다). 이 기록 자체가 검사에 걸리지 않도록, 확인에 쓴 홈 폴더 아래의 경로는 `<홈 폴더 경로>`로, 일자리에 관한 낱말은 `<일자리 낱말>`로 바꾸어 적었다. 규칙의 이름도 처음에는 그 낱말이었는데, 검사의 출력을 옮기면 걸려서 「일자리」로 바꾸었다.
@@ -763,4 +763,23 @@ $ git commit --allow-empty -m "출력 경로 <홈 폴더 경로>/x"
 COMMIT_EDITMSG:1: 개인 경로 '<홈 폴더 경로>'
 ```
 
-세 경우 모두 종료 코드는 1이었고, 임시로 만든 `docs/tmp-check.md`와 `checks/test_tmp_fail.py`는 지웠다. 금지 낱말은 글자 그대로 찾으므로 「운영체제」처럼 다른 뜻의 낱말에도 걸린다. `CODING_STANDARDS.md`가 검토에서 실제로 인용되는지는 다음 코드 검토에서 확인한다.
+종료 코드를 출력한 네 경우는 모두 1이었고, `docs/` 검사는 `1 failed`로 끝났다. 임시로 만든 `docs/tmp-check.md`와 `checks/test_tmp_fail.py`는 지웠다. 금지 낱말은 글자 그대로 찾으므로 「운영체제」처럼 다른 뜻의 낱말에도 걸린다. `CODING_STANDARDS.md`가 검토에서 실제로 인용되는지는 다음 코드 검토에서 확인한다.
+
+**저장소의 위치에 기대는 검사를 고친 것**
+
+CI의 작업 폴더처럼 홈 폴더 아래에 있는 저장소에서도 검사가 통과하는지, 커밋된 상태를 `~/.cache/search-ranking-lab/` 아래에 복제해 실행했다. 처음 커밋한 검사는 저장소 경로의 예제에서 실패했다. 저장소가 홈 폴더 아래에 있으면 같은 글자에 개인 경로 규칙도 맞기 때문이다.
+
+```
+$ git clone <저장소> ~/.cache/search-ranking-lab/tmp-clone-check
+$ cd ~/.cache/search-ranking-lab/tmp-clone-check && make test typecheck
+E       AssertionError: assert ['개인 경로', '저장소 경로'] == ['저장소 경로']
+========================= 1 failed, 44 passed in 0.57s =========================
+```
+
+저장소 경로의 예제는 그 규칙이 들어 있는지만 보게 바꾸었다. 호스트 이름의 예제는 규칙과 같은 조건(이름이 6글자 이상이고 `localhost`가 아니다)일 때만 실행한다. 고친 파일을 복제본에 덮어쓰고 다시 실행했을 때는 통과했다. 확인한 뒤 복제본은 지웠다.
+
+```
+$ cd ~/.cache/search-ranking-lab/tmp-clone-check && make test typecheck
+============================== 45 passed in 0.27s ==============================
+Success: no issues found in 19 source files
+```
