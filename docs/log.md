@@ -1294,3 +1294,92 @@ Success: no issues found in 21 source files
 - 「확인하지 못한 것」에 이미 떠 있는 서버를 쓰는 경로와 다시 만들기 전 색인의 uuid를 더하고, 그 목록의 문장을 「확인하지 못했다」로 맞추었다.
 - 검토는 `make rebuild`가 검색 결과 파일의 이름(`baseline.trec`)을 직접 적는다고 지적했다. `make search`도 기준선 하나만 만들고, 지금 고치면 위에 기록한 실행과 `Makefile`이 달라지므로 그대로 두었다. 검색 결과 파일이 늘어나는 단계에서 함께 고친다.
 - 검토의 명세 축은 README의 「다시 돌리는 방법」에 `make rebuild`가 없다고 적었다. 이 이슈의 완료 조건에 없어서 고치지 않았다.
+
+### 가상 환경 옮기기 (계획 4.1절 18번)
+
+이슈 #9 전에 하기로 한 일이다. 프로젝트 폴더가 Windows 드라이브(`/mnt/d`, 9p)에 있어서 `uv`가 하드링크를 만들지 못하고 파일을 복사했다(이슈 #1의 기록: 패키지 11개에 36.62초).
+
+**옮긴 방법**
+
+가상 환경을 `~/.cache/search-ranking-lab/venv`에 새로 만들고, 저장소의 `.venv`를 그곳을 가리키는 심볼릭 링크로 바꾸었다. `uv run`은 Makefile 밖에서도 쓰이므로(커밋 훅 `.githooks/commit-msg`, 이슈 댓글을 검사하는 명령) 환경 변수(`UV_PROJECT_ENVIRONMENT`)를 곳곳에 넣는 대신 링크 하나로 모든 `uv run`이 같은 가상 환경을 쓰게 했다. 링크는 커밋되지 않으므로 커밋되는 파일에 개인 경로가 들어가지 않는다. 링크는 이 PC에서 한 번 만든 것이고, 저장소를 새로 받은 곳(CI 포함)에서는 `uv`가 저장소 안에 `.venv`를 만든다.
+
+- 새 위치에 만드는 데 0.27초가 걸렸다(`time`의 real 값, 한 번 잰 값). 이번 설치는 패키지 15개이고, 이슈 #2에서 ir_measures와 그 의존성을 더해 이슈 #1의 11개보다 많다.
+
+```
+$ time UV_PROJECT_ENVIRONMENT=~/.cache/search-ranking-lab/venv uv sync
+Using CPython 3.12.3 interpreter at: /usr/bin/python3
+Creating virtual environment at: ~/.cache/search-ranking-lab/venv
+Resolved 17 packages in 8ms
+Installed 15 packages in 144ms
+ + ast-serialize==0.13.1
+ + iniconfig==2.3.1
+ + ir-measures==0.4.3
+ + librt==0.17.0
+ + mypy==2.4.1
+ + mypy-extensions==1.2.0
+ + numpy==2.5.5
+ + packaging==26.4
+ + pathspec==1.1.1
+ + pluggy==1.7.0
+ + pygments==2.21.0
+ + pytest==9.2.0
+ + pytrec-eval-terrier==0.5.11
+ + scipy==1.18.1
+ + typing-extensions==4.16.0
+
+real	0m0.273s
+user	0m0.070s
+sys	0m0.641s
+```
+
+- `.gitignore`의 `.venv/`를 `.venv`로 고쳤다. 끝에 `/`가 있는 패턴은 폴더에만 맞아서, 링크로 바꾼 `.venv`가 추적되지 않은 파일(`??`)로 나왔다. 고친 뒤에는 무시되는 파일(`!!`)로 나온다. `uv run`이 쓰는 가상 환경의 실제 경로가 새 위치인 것도 확인했다.
+
+```
+$ mv .venv .venv-old && ln -s ~/.cache/search-ranking-lab/venv .venv
+$ ls -l .venv
+lrwxrwxrwx .venv -> ~/.cache/search-ranking-lab/venv
+$ git status --short --ignored .venv .venv-old
+?? .venv
+!! .venv-old/
+$ uv run python -c "import sys; print(sys.prefix)"
+<저장소>/.venv
+$ git status --short --ignored .venv
+!! .venv
+$ uv run python -c "import os, sys, pytest; print(os.path.realpath(sys.prefix)); print(os.path.realpath(pytest.__file__))"
+~/.cache/search-ranking-lab/venv
+~/.cache/search-ranking-lab/venv/lib/python3.12/site-packages/pytest/__init__.py
+```
+
+**옮긴 뒤의 검사**
+
+OpenSearch가 내려간 상태에서 실행했다. 옮기기 전의 가상 환경(231MB)은 이 검사가 통과한 뒤 지웠다.
+
+```
+$ time make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks
+collected 48 items
+
+eval/test_metrics.py .........                                           [ 18%]
+eval/test_public_tool.py ..                                              [ 22%]
+eval/test_run_file.py .......                                            [ 37%]
+eval/test_table.py ...                                                   [ 43%]
+corpus/test_data_counts.py ...                                           [ 50%]
+corpus/test_subset.py .........                                          [ 68%]
+search/test_index.py .                                                   [ 70%]
+search/test_queries_readme.py ...                                        [ 77%]
+search/test_run.py .                                                     [ 79%]
+checks/test_public_text.py ..........                                    [100%]
+
+============================== 48 passed in 2.65s ==============================
+uv run mypy eval corpus search checks
+Success: no issues found in 21 source files
+
+real	0m5.650s
+user	0m3.155s
+sys	0m0.704s
+```
