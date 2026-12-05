@@ -866,6 +866,7 @@ E   ModuleNotFoundError: No module named 'eval.table'
 | 설정 파일의 `run`을, 저장소 밖에 복사한 검색 결과 파일의 경로로 바꾼다 | 1:1 검사와 세 번째 검사(저장소 밖의 파일)가 실패했다 |
 | `rows`가 계산을 시작할 때 OpenSearch에 요청을 보내고 오류를 무시하게 바꾼다(서버는 내린 상태) | 세 번째 검사(연결)가 실패했다 |
 | `evaluate`의 평균을 질의 ID의 집합을 도는 순서로 더하게 바꾼다 | 잡지 못했다(아래 「확인하지 못한 것」) |
+| `rows`가 평균에 프로세스 번호(`os.getpid()`)를 담은 키를 더하게 바꾼다 | 세 번째 검사(두 프로세스의 값)가 실패했다 |
 
 ```
 $ cp artifacts/runs/baseline.trec artifacts/runs/extra.trec
@@ -906,7 +907,21 @@ $ git status --short eval artifacts
  A eval/test_table.py
 ```
 
-마지막의 `git status`는 바꾼 파일이 모두 되돌아갔고 새로 만든 세 파일만 남았음을 보인다(세 파일은 diff에 보이도록 `git add -N`으로 올려 두었다). pytest가 줄여 쓴 임시 폴더의 경로 한 곳도 `<임시 폴더>`로 바꾸어 적었다.
+마지막의 `git status`에는 `extra.trec`와 `extra.toml`이 없고 `eval/metrics.py`가 바뀐 파일로 나오지 않는다. `eval/table.py`와 설정 파일은 그때 커밋하기 전의 새 파일이어서(`git add -N`) 내용과 상관없이 `A`로 나온다. 그래서 두 파일이 되돌아간 것은 되돌린 뒤의 `3 passed`로만 보인다. pytest가 줄여 쓴 임시 폴더의 경로 한 곳도 `<임시 폴더>`로 바꾸어 적었다.
+
+두 프로세스의 값을 비교하는 단정은 위의 경우에서 실패한 적이 없어서, 커밋(046695f) 뒤에 프로세스마다 값이 달라지는 경우를 하나 더 만들어 실행했다. 되돌린 뒤의 `git status`가 비어 있으므로 `eval/table.py`는 커밋한 내용으로 돌아갔다.
+
+```
+(eval/table.py의 rows에서 평균에 프로세스 번호(os.getpid())를 더한 키를 넣었다)
+$ uv run pytest eval/test_table.py -q 2>&1 | grep -E "^E  +(assert|Assertion)|^FAILED|passed|failed"
+E       AssertionError: assert [['eval/exper...pid': 45852}]] == [['eval/exper...pid': 45853}]]
+FAILED eval/test_table.py::test_table_values_are_the_same_in_two_new_processes_and_read_only_repository_files
+1 failed, 2 passed in 2.42s
+(되돌린 뒤)
+$ uv run pytest eval/test_table.py -q
+3 passed in 0.67s
+$ git status --short
+```
 
 **확인하지 못한 것과 기록해 둘 것**
 
