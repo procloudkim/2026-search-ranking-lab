@@ -1435,7 +1435,30 @@ $ curl -s https://huggingface.co/api/models/BAAI/bge-m3/discussions/130 | jq -c 
 {"num":130,"title":"Adding `safetensors` variant of this model","status":"open","isPullRequest":true,"author":"SFconvertbot"}
 ```
 
-- bge-m3의 파라미터 수는 API가 주지 않아서(`params: null`), 받은 `model.safetensors`의 머리말에서 텐서 크기를 곱해 더했다. 고정한 리비전(`5617a9f6`)에는 `pytorch_model.bin`만 있고, transformers는 그 대신 열린 PR #130(작성자 `SFconvertbot`, 커밋 `9a0624b8`)의 `model.safetensors`를 받아 썼다. 그래서 bge-m3의 PyTorch 측정에 쓴 가중치는 고정한 리비전의 파일이 아니다. 고르지 않은 모델이어서 더 확인하지 않았다.
+- bge-m3의 파라미터 수는 API가 주지 않아서(`params: null`), 받은 `model.safetensors`의 머리말에서 텐서 크기를 곱해 더했다. 고정한 리비전(`5617a9f6`)에는 `pytorch_model.bin`만 있고, transformers는 그 대신 열린 PR #130(작성자 `SFconvertbot`, 커밋 `9a0624b8`)의 `model.safetensors`를 받아 썼다. 그래서 bge-m3의 PyTorch 측정에 쓴 가중치는 고정한 리비전의 파일이 아니다. 고르지 않은 모델이어서 더 확인하지 않았다. 고른 e5-small은 고정한 리비전의 스냅숏 하나만 받았고, PyTorch는 그 안의 `model.safetensors`를, ONNX Runtime은 `onnx/model.onnx`를 썼다.
+
+```
+$ ls ~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-small/snapshots/
+614241f622f53c4eeff9890bdc4f31cfecc418b3
+$ ls ~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-small/snapshots/*/ ~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-small/snapshots/*/onnx/
+~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-small/snapshots/614241f622f53c4eeff9890bdc4f31cfecc418b3/:
+1_Pooling
+README.md
+config.json
+model.safetensors
+modules.json
+onnx
+sentence_bert_config.json
+sentencepiece.bpe.model
+special_tokens_map.json
+tokenizer.json
+tokenizer_config.json
+
+~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-small/snapshots/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/:
+config.json
+model.onnx
+```
+
 - 원격 코드가 필요한 모델은 뺐다. `Alibaba-NLP/gte-multilingual-base`는 `config.json`의 구조가 `GteModel`이어서 transformers에 없는 코드를 받아 실행해야 한다(위 출력의 마지막 줄).
 - 모델 카드에서 인용한 문장과 Mr. TyDi 표는 아래 명령으로 뽑았다. e5 카드는 문단 앞에 `passage: `, 질의 앞에 `query: `를 붙이라고 적는다. bge-m3와 KURE-v1에는 붙이지 않는다.
 
@@ -1494,15 +1517,17 @@ $ grep -c '^name = "nvidia' uv.lock
 0
 ```
 
-`make typecheck`(mypy strict)는 `embed` 묶음의 라이브러리를 들여다보지 않게 했다(`pyproject.toml`의 `[[tool.mypy.overrides]]`). 그 라이브러리가 없는 CI와 있는 이 PC에서 같은 결과가 나오게 하려는 것이다. 그래서 `embed/speed.py`가 그 라이브러리를 부르는 부분은 타입 검사를 받지 않는다. CI와 같은 조건(기본 묶음만 설치한 새 가상 환경)에서도 검사와 타입 검사가 통과하는 것을 확인했다. 확인에 쓴 가상 환경은 지웠다.
+`make typecheck`(mypy strict)는 `embed` 묶음의 라이브러리를 들여다보지 않게 했다(`pyproject.toml`의 `[[tool.mypy.overrides]]`). 그 라이브러리가 없는 CI와 있는 이 PC에서 같은 결과가 나오게 하려는 것이다. 그래서 `embed/speed.py`가 그 라이브러리를 부르는 부분은 타입 검사를 받지 않는다. CI와 같은 조건(기본 묶음만 설치한 새 가상 환경)에서도 검사와 타입 검사가 통과하는 것을 확인했다. 아래는 코드 검토의 지적을 고친 커밋(`e8a0c91`)에서 실행한 것이고, 확인에 쓴 가상 환경은 지웠다.
 
 ```
+$ git log -1 --format=%h
+e8a0c91
 $ export UV_PROJECT_ENVIRONMENT=~/.cache/search-ranking-lab/tmp-ci-venv   # 기본 묶음만 설치되는 새 가상 환경
 $ uv run python -c "import importlib.util as u; print([m for m in (\"torch\", \"sentence_transformers\", \"onnxruntime\") if u.find_spec(m)])"
 []
 $ uv run pytest -q
 ..................................................                       [100%]
-50 passed in 1.62s
+50 passed in 1.60s
 $ uv run mypy eval corpus search checks embed
 Success: no issues found in 24 source files
 ```
@@ -1526,7 +1551,7 @@ $ du -sh ~/.cache/search-ranking-lab/huggingface/hub/models--*
 
 **측정 결과**
 
-이 PC에서 OpenSearch를 내린 채 실행한 출력이다. 추정 줄은 판정된 문단 12,601개 + N을 그 줄의 속도로 임베딩한다고 보고 나눈 값이고, `N=1,474,151`은 말뭉치 전체(1,486,752문단)다.
+이 PC에서 실행한 출력이다. 추정 줄은 판정된 문단 12,601개 + N을 그 줄의 속도로 임베딩한다고 보고 나눈 값이고, `N=1,474,151`은 말뭉치 전체(1,486,752문단)다.
 
 ```
 $ time make embed-speed; echo "종료 코드 $?"
