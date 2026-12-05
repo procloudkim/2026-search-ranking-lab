@@ -2704,6 +2704,25 @@ sha256sum artifacts/runs/baseline.trec
 - `search/index.py`와 `search/run.py`의 머리말에 색인 이름을 모두 나열하던 것을 「예: baseline」으로 바꾸었다. 색인이 늘 때마다 코드 파일을 고치지 않게 하려는 것이다(표준 축).
 - `search/test_run.py`의 주석이 아직 없는 목록 파일의 모양을 사실처럼 적었던 것을 고쳤고, `search/test_index.py`의 도우미 이름을 `_query_file`에서 `_read_query_json`으로 바꾸었으며, `eval/test_public_tool.py`의 `RUN_FILES`를 다른 상수 옆으로 옮겼다(표준 축).
 - 위의 반영 뒤에 이 절의 변경을 표준 축 하나로 다시 검토했다(계획 9절 4번). 그 검토가 지적한 것을 고쳤다: 「정한 것」 표가 검토 뒤에 고쳐진 것을 머리말에 적었고, 구현하기 전에 본 출력마다 그때의 저장소 상태를 적었으며, 출력이 없던 「반영하기 전에도 잡았다」를 지웠고, Lucene 원문을 풀어 쓴 두 문장을 경로와 함께 인용하거나 추론으로 표시했다. `make -n rebuild`의 출력에서 빼 두었던 줄은 홈 폴더의 경로를 `~`로 바꾸어 옮겼다. 이 두 번째 반영은 다시 검토하지 않았다.
+- 위의 「실행한 명령과 출력」과 「결과 표」의 출력은 검토를 반영하기 전에 받은 것이다. 반영한 것은 검색 코드의 머리말과 `rebuild`, 검사 코드여서 검색 결과는 바뀌지 않아야 한다. 반영한 뒤(첫 커밋 2d4ae1a 뒤) OpenSearch를 띄워 한 번 더 검색했고, 결과 파일과 목록 파일이 바뀌지 않았다. 「결과 표」의 `make opensearch-status` 출력에 있는 `Makefile:54`는 `rebuild`에 주석 한 줄을 더하기 전의 줄 번호이고, 지금은 55다. 고친 뒤의 README 해시는 「결과 표」의 출력과 같은 `b91a8165…`였다.
+
+```
+$ make opensearch-start
+떴다: http://127.0.0.1:9200
+$ make search INDEX=nori
+uv run python -m search.run queries/opensearch/search/nori.json
+검색 결과 nori: 질의 213개, 결과가 100건보다 적은 질의 1개 (결과가 없는 질의 []), 검색 0.8초
+$ git status --short artifacts/ && echo "artifacts 변경 없음"
+artifacts 변경 없음
+$ sha256sum artifacts/runs/nori.trec
+f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e  artifacts/runs/nori.trec
+$ make opensearch-stop
+내렸다
+$ sha256sum README.md && make eval > /dev/null && sha256sum README.md
+b91a81652fef17be689f0d487faf92a86eea3867370fb44d66573dcba549b7a7  README.md
+b91a81652fef17be689f0d487faf92a86eea3867370fb44d66573dcba549b7a7  README.md
+```
+
 - 고치지 않은 것: nori 검색 질의 파일은 기준선 파일과 내용이 같다(표준 축의 중복 지적). 완료 조건 1이 nori의 검색 질의 파일을 요구하고, `search.run`이 파일 이름으로 색인을 정하므로 두었다. 두 파일이 같은지는 새 검사가 본다. 검색 결과 파일이 하나도 없으면 공개 평가 도구 대조가 실패하지 않고 건너뛴다(명세 축). 목록 파일 검사가 두 이름을 적어 두고 결과 표 검사가 설정 파일과 결과 파일의 1:1 대응을 보므로 그대로 두었다.
 
 **확인하지 못한 것과 하지 않은 것**
@@ -2742,7 +2761,7 @@ checks/test_log.py ..                                                    [ 81%]
 checks/test_public_text.py ..........                                    [ 96%]
 embed/test_speed.py ..                                                   [100%]
 
-============================== 66 passed in 5.51s ==============================
+============================== 66 passed in 5.70s ==============================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
