@@ -1,4 +1,4 @@
-.PHONY: test typecheck eval rebuild subset embed-speed opensearch-start opensearch-status opensearch-stop index search close-issue
+.PHONY: test typecheck eval rebuild subset embed-speed embed opensearch-start opensearch-status opensearch-stop index search close-issue
 
 # OpenSearch 배포본과 데이터 폴더는 저장소 밖에 둔다(docs/00-PLAN.md 4.1절 14번).
 OPENSEARCH_HOME := $(HOME)/.cache/search-ranking-lab/opensearch/opensearch-3.10.1
@@ -36,6 +36,11 @@ subset:
 embed-speed:
 	uv run --group embed python -m embed.speed
 
+# 부분집합과 dev 질의를 embed/model.toml의 모델로 임베딩한다(이슈 #13). 벡터는 ~/.cache/search-ranking-lab/embeddings/에,
+# 목록 파일은 artifacts/embeddings/에 둔다. embed/ 폴더가 있으므로 .PHONY에 넣는다.
+embed:
+	uv run --group embed python -m embed.vectors
+
 # 데몬이 출력 파이프를 붙잡으면 이 명령의 출력을 받는 쪽이 끝나지 않으므로, 데몬의 출력은 파일로 보낸다.
 opensearch-start:
 	@if curl -fs -o /dev/null $(OPENSEARCH_URL); then echo "이미 떠 있다: $(OPENSEARCH_URL)"; exit 0; fi; \
@@ -72,6 +77,7 @@ opensearch-stop:
 
 # 색인 이름. queries/opensearch/의 index/와 search/에서 같은 이름의 파일을 쓰고, 검색 결과 파일도 이 이름이다.
 # 기본은 기준선이고, nori 색인은 make index search INDEX=nori로 만들고 검색한다.
+# 벡터 색인(INDEX=vector)은 make embed가 만든 임베딩을 넣고, OpenSearch에 k-NN 플러그인이 있어야 한다(이슈 #13).
 # := 로 정해서, 같은 이름의 환경 변수가 있어도 명령줄에서 주지 않으면 기준선이 된다.
 INDEX := baseline
 

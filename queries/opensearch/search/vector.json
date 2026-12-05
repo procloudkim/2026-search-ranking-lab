@@ -1,0 +1,6 @@
+{
+  "size": 100,
+  "query": { "knn": { "vector": { "vector": "{{vector}}", "k": 100 } } },
+  "sort": [{ "_score": "desc" }, { "docid": "asc" }],
+  "_source": false
+}

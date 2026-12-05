@@ -1,6 +1,6 @@
 ---
 created: 2026-12-03
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # 한국어 검색 순위화 실험실: 계획 정본
@@ -83,6 +83,7 @@ updated: 2026-12-05
 | 21 | 기준선의 검색 필드 | 제목과 본문을 합친 한 필드(`contents`)를 검색한다. 색인 설정 파일에서 `title`과 `text`를 `copy_to`로 `contents`에 넣는다. 필드 가중치나 필드의 결합 방식처럼 새 조정값이 생기는 방법은 쓰지 않는다(원칙 6) | 2026-12-05에 사용자가 정했다(이슈 #5). 공개 MIRACL 한국어 BM25 기준선을 재현하는 Anserini의 설정이 제목과 본문을 한 필드로 만들어 색인한다(`docs/log.md`의 이슈 #5 기록). 이 서버에서 `copy_to`와 코드에서 직접 합친 필드(`title + "\n" + text`)의 검색 결과와 점수가 같았다. 대가: 닫힌 이슈 #4의 매핑 파일을 고치고 색인을 다시 만들었다. Anserini의 수치는 전체 말뭉치에서 `-language ko` 옵션으로 잰 값이어서 이 프로젝트의 수치와 비교할 수 없다 |
 | 22 | 검색 결과 파일의 형식과 점수가 같은 문단의 순서 | TREC 형식(질의 ID, Q0, 문단 ID, 순위, 점수, 태그)이고 질의마다 100건을 받는다. 순서는 OpenSearch에서 BM25 점수의 내림차순으로, 점수가 같으면 문단 ID의 오름차순으로 정한다(검색 질의 파일의 `sort`). 점수 칸에는 BM25 점수 대신 순위로 만든 값(그 질의의 결과 수 - 순위 + 1)을 적는다 | 2026-12-05에 사용자가 정했다(이슈 #5). 공개 평가 도구가 점수가 같은 문단의 순서를 지표마다 다르게 정해서(19번), 기준선의 BM25 점수를 그대로 적으면, 점수가 같은 문단을 문단 ID의 오름차순으로 적어도 내림차순으로 적어도 검사 5가 맞지 않았다(임시 색인에서 잰 값, `docs/log.md`의 이슈 #5 기록). 대가: 검색 결과 파일에 BM25 점수가 남지 않는다 |
 | 23 | 임베딩 모델 | `intfloat/multilingual-e5-small`(리비전 `614241f622f53c4eeff9890bdc4f31cfecc418b3`, Hugging Face API의 라이선스 태그 MIT, 384차원, 최대 512토큰). 문단 앞에 `passage: `, 질의 앞에 `query: `를 붙인다(모델 카드). 임베딩 입력은 제목 + 줄바꿈 + 본문이다 | 2026-12-05에 사용자가 정했다(이슈 #9). dev 지표로 고르지 않았고(원칙 6), CPU 속도와 크기와 모델 카드로 골랐다. 이 PC에서 표본 1,000문단으로 잰 속도가 후보 네 개 가운데 가장 빨랐다(네 모델을 모두 잰 두 번째 실행에서 PyTorch 71.1문단/초, ONNX Runtime 105.6문단/초. 세 모델만 잰 첫 번째 실행에서도 가장 빨랐다). 모델 카드의 Mr. TyDi 한국어 MRR@10은 54.3으로 multilingual-e5-base(55.8)보다 1.5 낮다(`docs/log.md`의 이슈 #9 기록). 대가: 모델 카드에 따르면 지도 학습 데이터에 MIRACL이 있다. 결과 표의 벡터 줄을 읽을 때의 한계로 README에 적는다(이슈 #13) |
+| 24 | 벡터 검색을 실행할 곳 | OpenSearch 3.10.1의 k-NN 플러그인 3.10.1.0(`org.opensearch.plugin:opensearch-knn:3.10.1.0`)을 배포본에 설치하고 `lucene` 엔진을 쓴다. 엔진 말고는 적지 않아서 거리(`l2`)와 HNSW 매개변수(`m` 16, `ef_construction` 100)는 플러그인의 기본값이고, 근사 검색이다. 설정은 `queries/opensearch/index/vector.json`에 있다. 정렬과 검색 결과 파일의 형식은 22번과 같다(점수의 내림차순, 같으면 문단 ID의 오름차순) | 2026-12-06에 사용자가 정했다(이슈 #13). 플러그인은 Maven 좌표로 설치되고 서버도 떴지만, 받은 플러그인 폴더에 네이티브 라이브러리가 없었다. 엔진을 적지 않은 색인에 문서를 넣자 서버가 `opensearchknn_faiss` 라이브러리를 찾지 못해 `UnsatisfiedLinkError`로 멈췄고, 색인 폴더에 `.faiss` 파일이 생겼다. 그래서 엔진을 적지 않으면 `faiss` 엔진이 쓰인다고 보았다(추론). `lucene` 엔진은 이 배포본에서 색인과 검색이 되었다(`docs/log.md`의 이슈 #13 기록). 사용자에게 물을 때 든 이유는, 키워드 검색과 같은 서버에 있어서 RRF(이슈 #15)의 두 입력이 한 서버에서 나온다는 것이었다. 대가: `faiss` 엔진을 쓰지 못한다. 그 네이티브 라이브러리는 전체 배포본(1.10GB)에 들어 있을 것으로 보았지만 받아서 확인하지는 않았다. 임베딩은 길이가 1로 정규화되어 있어서 `l2` 거리의 순서가 코사인 유사도의 순서와 같다 |
 
 `queries/`의 구조는 다음과 같다. 해당하는 질의문이 생기지 않은 폴더는 만들지 않는다.
 
@@ -134,7 +135,6 @@ MIRACL 한국어:
 | 문단 쪽 속성 추출의 범위 | 5단계 | 부분집합 전체나 재순위화 후보 전체처럼 균일하게 적용할 범위를 N과 측정 시간을 보고 정한다. 판정된 문단에만 적용하지 않는다(정답 쪽만 보강되어 지표가 부풀려진다) |
 | 모델 교체의 판단 기준 | 7단계 | 무엇으로 「기준을 넘었다」고 볼지 정한다. dev를 교체 판단에 쓰면 원칙 6과 충돌하므로, train에서 검증용 질의를 떼는 방안을 먼저 검토한다 |
 | PostgreSQL · Airflow · Redis의 기동 | 6 · 8단계의 첫 작업 | 설치하고 실행해서 확인한다. 설치는 사용자의 승인을 받고 한다 |
-| 벡터 검색을 실행할 곳 | 1단계의 벡터 검색 티켓(이슈 #13) | 먼저 k-NN 플러그인을 이 OpenSearch 배포본에 설치할 수 있는지 공식 문서로 확인한다. 설치할 수 없으면 FAISS와 직접 구현한 RRF로 간다. 2026-12-05에 문서와 배포처를 확인했다: min 배포본에는 k-NN이 없고, Maven 좌표로 설치할 수 있다고 문서가 적으며, Maven Central에 3.10.1.0 판이 있다(`docs/log.md`의 이슈 #9 기록). 실제 설치와 기동은 확인하지 못했고 이슈 #13에서 한다 |
 
 ## 5. 이 PC의 제약과 실측 (2026-12-03)
 
@@ -173,11 +173,11 @@ MIRACL 한국어:
 - `README.md`: 풀려는 문제 → 구조 그림 → 결과 표(기법과 기술별 전후) → 실패 사례(지표가 낮은 질의와 그 원인) → 다시 돌리는 방법 → 한계.
 - `eval/`: 지표 코드와 검사, 검색 결과 파일을 쓰고 읽는 코드(`eval/run_file.py`), 실험 설정 파일(`eval/experiments/`의 TOML 파일. 파일 하나가 결과 표의 한 줄이고, 비교할 직전 줄을 `previous`에 적는다. `previous`가 없는 파일이 기준선이다), 질의 단위 paired bootstrap으로 nDCG@10 차이의 95% 신뢰구간을 내는 코드(`eval/bootstrap.py`. 재표본 수와 시드가 이 파일에 있다), 결과 표를 만드는 스크립트(`eval/table.py`). `make eval`이 README의 두 표시 사이에 결과 표를 다시 쓰고, 다른 두 표시 사이에 질의별 변화 표(기준선이 아닌 줄마다 직전 줄과 비교해 nDCG@10이 오른 · 내린 · 같은 질의의 수, 이슈 #26)를 다시 쓴다. `eval/test_probes.py`는 `make eval`의 출력이 알아보아야 하는 변화를 탐침으로 만들어 그 출력에서 읽히는지 본다(이슈 #26).
 - `queries/`: 모든 질의문과 그 색인 문서(4.1절 8번).
-- `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다. 두 명령에 `INDEX=nori`를 붙이면 분석기만 nori로 바꾼 색인(색인 이름 `nori`)에 같은 일을 한다(이슈 #12).
-- `embed/`: 임베딩 모델의 CPU 속도를 재는 코드와 검사, 후보 모델의 설정 파일(`embed/candidates.toml`: 모델 이름과 리비전, 재는 조건). `make embed-speed`로 실행한다. torch와 sentence-transformers는 `make eval` · `make test` · CI가 설치하지 않는 `embed` 묶음에 있고, 모델 파일은 `~/.cache/search-ranking-lab/huggingface/`에 받는다.
+- `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다. 두 명령에 `INDEX=nori`를 붙이면 분석기만 nori로 바꾼 색인(색인 이름 `nori`)에 같은 일을 한다(이슈 #12). `INDEX=vector`를 붙이면 문단의 임베딩을 k-NN 플러그인의 색인(색인 이름 `vector`)에 넣고, 질의의 임베딩으로 근사 검색한다(이슈 #13).
+- `embed/`: 임베딩 모델의 CPU 속도를 재는 코드와 검사, 후보 모델의 설정 파일(`embed/candidates.toml`: 모델 이름과 리비전, 재는 조건). `make embed-speed`로 실행한다. 결과 표의 벡터 줄에 쓰는 임베딩을 만드는 코드(`embed/vectors.py`)와 그 모델의 설정 파일(`embed/model.toml`)도 있다. `make embed`로 실행하고, 벡터는 `~/.cache/search-ranking-lab/embeddings/`에, 목록 파일은 `artifacts/embeddings/`에 둔다(이슈 #13). torch와 sentence-transformers는 `make eval` · `make test` · CI가 설치하지 않는 `embed` 묶음에 있고, 모델 파일은 `~/.cache/search-ranking-lab/huggingface/`에 받는다.
 - `corpus/`: 말뭉치 부분집합을 만드는 코드와 검사, 부분집합의 설정 파일(`corpus/subset.toml`: N과 시드). `make subset`으로 실행한다.
 - `data/miracl-ko-dev/`: 저장소 안에 두는 dev 질의와 정답 파일, MIRACL의 출처와 라이선스 표기(4.1절 15 · 17번).
-- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다. 기준선의 검색 결과 파일은 `artifacts/runs/baseline.trec`이고, 그 목록 파일은 `artifacts/runs/baseline.json`이다. nori의 검색 결과 파일과 목록 파일은 `artifacts/runs/nori.trec`과 `artifacts/runs/nori.json`이다. `make rebuild`가 OpenSearch를 띄운 뒤(이미 떠 있으면 그대로 쓰고, 끝난 뒤에도 내리지 않는다) `make subset`, `make index`, `make search`를 차례로 실행하고, 단계마다 걸린 시간과 끝에 산출물의 해시를 낸다. nori 색인과 검색은 아직 `make rebuild`에 들어 있지 않다(이슈 #17에서 넣는다).
+- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다. 기준선의 검색 결과 파일은 `artifacts/runs/baseline.trec`이고, 그 목록 파일은 `artifacts/runs/baseline.json`이다. nori의 검색 결과 파일과 목록 파일은 `artifacts/runs/nori.trec`과 `artifacts/runs/nori.json`이고, 벡터 검색의 것은 `artifacts/runs/vector.trec`과 `artifacts/runs/vector.json`이다. 임베딩의 목록 파일은 `artifacts/embeddings/e5-small-torch.json`이다. `make rebuild`가 OpenSearch를 띄운 뒤(이미 떠 있으면 그대로 쓰고, 끝난 뒤에도 내리지 않는다) `make subset`, `make index`, `make search`를 차례로 실행하고, 단계마다 걸린 시간과 끝에 산출물의 해시를 낸다. nori와 벡터의 색인과 검색, 임베딩은 아직 `make rebuild`에 들어 있지 않다(이슈 #17에서 넣는다).
 - `docs/log.md`: 날짜별로 막힌 곳과 푼 방법, 안 오른 실험, 단계마다 `make rebuild`를 실행한 기록(명령, 걸린 시간, 산출물 해시).
 - 저장해 둔 산출물(4.1절 12번)의 목록 파일: 산출물마다 입력 해시, 모델 이름과 버전, 시드를 적는다. 저장소 안에 두고, 저장소 밖에 두는 임베딩은 해시만 적는다(4.1절 15번).
 - `docs/explain.md`: 단계별 설명(원칙 7). 사용자가 직접 쓴다.

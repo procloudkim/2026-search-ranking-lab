@@ -1,7 +1,9 @@
 """OpenSearch 색인: queries/의 설정 파일로 색인을 새로 만들고 말뭉치 부분집합을 넣는다.
 
-실행: python -m search.index queries/opensearch/index/baseline.json   (make index, make index INDEX=nori)
+실행: python -m search.index queries/opensearch/index/baseline.json   (make index, make index INDEX=nori|vector)
 색인 이름은 설정 파일의 이름(예: baseline)이다. 다시 실행하면 색인을 지우고 새로 만든다(계획 4.1절 16번).
+매핑에 knn_vector 필드가 있으면 문단마다 문단 ID와 임베딩만 넣는다(벡터 검색, 이슈 #13). 임베딩은 부분집합 파일과
+같은 줄 순서이고, embed/model.toml의 목록 파일이 가리키는 벡터 파일에서 해시를 대조한 뒤 읽는다.
 """
 
 import itertools
@@ -15,13 +17,16 @@ from pathlib import Path
 from typing import Any
 
 from corpus.subset import CACHE, REPO, file_sha256
+from embed.vectors import vector_file
 
 URL = "http://127.0.0.1:9200"
 BULK_SIZE = 5000  # 요청 하나에 넣는 문단의 수
+# 임베딩을 넣는 문서는 JSON이 문단보다 훨씬 커서(384개의 실수) 요청을 작게 나눈다. 서버의 힙은 1GB다
+VECTOR_BULK_SIZE = 500
 
 
 def bulk_body(lines: Iterable[bytes]) -> bytes:
-    """부분집합 파일의 줄들을 _bulk 요청 본문으로 바꾼다. 문단 ID를 문서의 _id로 쓴다."""
+    """문서 줄들(부분집합 파일의 줄, 또는 문단 ID와 임베딩의 JSON 줄)을 _bulk 요청 본문으로 바꾼다. 문단 ID를 _id로 쓴다."""
     parts = []
     for line in lines:
         action = {"index": {"_id": json.loads(line)["docid"]}}
@@ -50,11 +55,21 @@ def main(settings_path: Path) -> None:
 
     index = settings_path.stem
     settings = settings_path.read_bytes()
+    fields = json.loads(settings)["mappings"]["properties"]
+    vector_fields = [name for name, field in fields.items() if field["type"] == "knn_vector"]
+    vectors = vector_file("passages")[1] if vector_fields else []  # 벡터를 읽는 시간은 아래에서 재는 시간에 넣지 않는다
     started = time.perf_counter()
     request("DELETE", f"/{index}?ignore_unavailable=true")
     request("PUT", f"/{index}", settings)
     with subset_path.open("rb") as lines:
-        for batch in itertools.batched(lines, BULK_SIZE):
+        documents: Iterable[bytes] = lines
+        if vector_fields:
+            [field] = vector_fields
+            documents = (
+                json.dumps({"docid": json.loads(line)["docid"], field: vector}).encode() + b"\n"
+                for line, vector in zip(lines, vectors, strict=True)  # 벡터 파일은 부분집합 파일의 줄 순서다
+            )
+        for batch in itertools.batched(documents, VECTOR_BULK_SIZE if vector_fields else BULK_SIZE):
             response = request("POST", f"/{index}/_bulk", bulk_body(batch))
             if response["errors"]:  # 요청이 200이어도 문서별 오류가 있을 수 있다
                 failed = [item["index"] for item in response["items"] if "error" in item["index"]]

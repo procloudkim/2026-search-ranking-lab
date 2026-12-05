@@ -1,22 +1,28 @@
-"""키워드 검색: dev 질의를 queries/의 검색 질의로 검색해 검색 결과 파일과 목록 파일을 만든다.
+"""검색: dev 질의를 queries/의 검색 질의로 검색해 검색 결과 파일과 목록 파일을 만든다.
 
-실행: python -m search.run queries/opensearch/search/baseline.json   (make search, make search INDEX=nori)
+실행: python -m search.run queries/opensearch/search/baseline.json   (make search, make search INDEX=nori|vector)
 색인 이름, 색인 설정 파일, 결과 파일의 이름은 검색 질의 파일의 이름(예: baseline)을 따른다.
-검색 질의 파일의 "{{query}}" 자리에 질의문을 넣는다. 점수가 같은 문단의 순서는 그 파일의 sort가 정한다.
+검색 질의 파일의 "{{query}}" 자리에 질의문을, "{{vector}}" 자리에 질의의 임베딩을 넣는다(벡터 검색, 이슈 #13).
+질의의 임베딩은 embed/model.toml의 목록 파일이 가리키는 벡터 파일에서 읽고, 그 목록 파일을 입력으로 적는다.
+점수가 같은 문단의 순서는 검색 질의 파일의 sort가 정한다.
 """
 
 import json
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from corpus.subset import REPO, file_sha256
 from eval.run_file import format_run
+from embed.vectors import vector_file
 from search.index import request
 
 TOPICS = REPO / "data" / "miracl-ko-dev" / "topics.miracl-v1.0-ko-dev.tsv"
 SUBSET_MANIFEST = REPO / "artifacts" / "subset.json"
 PLACEHOLDER = '"{{query}}"'
+VECTOR = '"{{vector}}"'
 
 
 def read_topics(path: Path) -> dict[str, str]:
@@ -29,10 +35,36 @@ def read_topics(path: Path) -> dict[str, str]:
     return topics
 
 
+def msearch_body(template: str, placeholder: str, values: Iterable[Any]) -> str:
+    """_msearch 요청 본문. 값 하나마다 검색 질의 하나를 두고, placeholder 자리에 그 값을 JSON으로 넣는다."""
+    return "".join(
+        "{}\n" + template.replace(placeholder, json.dumps(value, ensure_ascii=False)) + "\n" for value in values
+    )
+
+
+# 설정 파일에 적지 않은 knn_vector의 method 값으로 서버가 채워 넣는 기본값(계획 4.1절 24번, docs/log.md의 이슈 #13)
+KNN_SERVER_DEFAULTS = {"space_type": "l2", "parameters": {}}
+
+
+def _without_server_defaults(server: dict[str, Any], expected: dict[str, Any]) -> dict[str, Any]:
+    """knn_vector 필드의 method에서, 설정 파일에 없고 값이 KNN_SERVER_DEFAULTS와 같은 열쇠를 뺀 매핑.
+    기본값이 바뀌었으면 그 열쇠가 남아서 설정 파일과 달라진다. 다른 필드는 그대로다."""
+    properties = dict(server.get("properties", {}))
+    for field, wanted in expected.get("properties", {}).items():
+        if wanted.get("type") == "knn_vector" and field in properties:
+            method = {
+                key: value for key, value in properties[field].get("method", {}).items()
+                if key in wanted["method"] or KNN_SERVER_DEFAULTS.get(key, object()) != value
+            }
+            properties[field] = {**properties[field], "method": method}
+    return {**server, "properties": properties}
+
+
 def _check_index(index: str, settings_path: Path) -> None:
     # 매핑에 없는 필드를 match로 검색하면 오류 없이 0건이 나왔으므로, 색인이 설정 파일대로 만들어졌는지 먼저 본다.
     mapping = request("GET", f"/{index}/_mapping")[index]["mappings"]
-    if mapping != json.loads(settings_path.read_text(encoding="utf-8"))["mappings"]:
+    expected = json.loads(settings_path.read_text(encoding="utf-8"))["mappings"]
+    if _without_server_defaults(mapping, expected) != expected:
         raise SystemExit(f"색인 {index}의 매핑이 {settings_path.name}과 다르다. make index로 다시 만든다.")
     # 막 띄운 서버는 응답하더라도 색인이 아직 red일 수 있다. 60초 안에 green이 되지 않으면 서버가 HTTP 408로 답하고 request가 멈춘다.
     request("GET", f"/_cluster/health/{index}?wait_for_status=green&timeout=60s")
@@ -50,13 +82,20 @@ def main(search_path: Path) -> None:
 
     search = json.loads(search_path.read_text(encoding="utf-8"))
     template = json.dumps(search, ensure_ascii=False, separators=(",", ":"))
-    if template.count(PLACEHOLDER) != 1:
-        raise SystemExit(f"{search_path.name}에 {PLACEHOLDER}가 한 번 있어야 한다.")
     topics = read_topics(TOPICS)
-    body = "".join(
-        "{}\n" + template.replace(PLACEHOLDER, json.dumps(text, ensure_ascii=False)) + "\n"
-        for text in topics.values()
-    )
+    inputs = [TOPICS, settings_path, search_path.resolve(), SUBSET_MANIFEST]
+    if template.count(VECTOR) == 1 and PLACEHOLDER not in template:
+        embedding_manifest, vectors = vector_file("queries")
+        values: list[Any] = vectors
+        if len(vectors) != len(topics):  # 질의 벡터는 질의 파일의 줄 순서다
+            raise SystemExit(f"질의 벡터 {len(vectors)}개와 질의 {len(topics)}개의 수가 다르다.")
+        placeholder = VECTOR
+        inputs.append(embedding_manifest)
+    elif template.count(PLACEHOLDER) == 1 and VECTOR not in template:
+        values, placeholder = list(topics.values()), PLACEHOLDER
+    else:
+        raise SystemExit(f"{search_path.name}에 {PLACEHOLDER}나 {VECTOR} 가운데 하나가 한 번 있어야 한다.")
+    body = msearch_body(template, placeholder, values)
 
     started = time.perf_counter()
     responses = request("POST", f"/{name}/_msearch", body.encode())["responses"]
@@ -76,10 +115,7 @@ def main(search_path: Path) -> None:
         "output": out_path.relative_to(REPO).as_posix(),
         "sha256": file_sha256(out_path),
         "opensearch": {"version": server["number"], "lucene": server["lucene_version"]},
-        "inputs": {
-            path.relative_to(REPO).as_posix(): file_sha256(path)
-            for path in (TOPICS, settings_path, search_path.resolve(), SUBSET_MANIFEST)
-        },
+        "inputs": {path.relative_to(REPO).as_posix(): file_sha256(path) for path in inputs},
         "queries": {
             "searched": len(topics),
             "no_results": no_results,

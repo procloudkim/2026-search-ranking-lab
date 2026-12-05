@@ -3511,3 +3511,694 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 28 source files
 ```
+
+### 이슈 #13: 임베딩 벡터 검색 한 줄
+
+**정한 것 (첫 검색 전, 2026-12-06)**
+
+아래 값은 벡터 검색 결과를 보기 전에 정했다. 검색한 뒤에는 바꾸지 않는다(원칙 6). 바꾸면 결과 표에 다른 줄로 둔다.
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 벡터 검색을 실행할 곳 | OpenSearch k-NN 플러그인 3.10.1.0의 `lucene` 엔진. 사용자가 정했다(2026-12-06). 플러그인은 설치되고 서버도 떴지만, 받은 플러그인 폴더에 네이티브 라이브러리가 없었고, 엔진을 적지 않은 색인에 문서를 넣자 서버가 `faiss` 라이브러리를 찾지 못해 멈췄다(아래 「k-NN 플러그인」). 물을 때 이 안을 권하며 든 이유는, 키워드 검색과 같은 서버에 있어서 이슈 #15(RRF)의 두 입력이 한 서버에서 나온다는 것이었다. 함께 물은 대안은 전체 배포본(1.10GB)에서 `faiss`의 네이티브 라이브러리를 옮기는 것과, OpenSearch 밖에서 FAISS를 쓰는 것(계획 4.3절의 대안)이었다 |
+| 거리와 HNSW 매개변수 | 적지 않는다. 플러그인의 기본값(거리 `l2`, `m` 16, `ef_construction` 100)이다(아래 「기본값의 출처」). 임베딩 모델의 출력은 길이가 1로 정규화되어서, `l2` 거리의 순서와 코사인 유사도의 순서가 같다(아래 「임베딩」의 벡터 길이) |
+| 근사 검색 | 근사 검색(HNSW)이다. 정확한 검색(모든 문단과의 거리)과 결과를 비교하지는 않았다 |
+| 검색 질의 | `knn` 질의의 `k`와 `size`를 모두 100으로 두고, 정렬은 기준선의 검색 질의 파일과 같다(점수의 내림차순, 같으면 문단 ID의 오름차순) |
+| 임베딩 | 계획 4.1절 23번의 모델과 조건(`embed/model.toml`). PyTorch로 실행하고, 배치 32와 스레드 12는 이슈 #9에서 속도를 잰 조건과 같다 |
+| 색인 요청의 크기 | 임베딩을 넣는 문서는 요청 하나에 500개씩 보낸다. 문서 하나의 JSON에 실수가 384개 들어가서, 기준선처럼 5,000개씩 보내면 요청이 수십 MB가 된다. 서버의 힙은 1GB이고 요청 크기의 기본 한도는 100MB다(아래 출력). 수십 MB는 추정이다: 실수 하나를 JSON 글자로 약 20자로 보면 문서 하나가 약 8KB이고, 5,000개면 약 40MB다 |
+| 결과 표의 줄 | `eval/experiments/vector.toml`. 직전 줄은 기준선이다(티켓) |
+
+**k-NN 플러그인**
+
+`~/.cache/search-ranking-lab/opensearch/`의 배포본에 Maven 좌표로 설치했다. 설치 출력은 마지막 15줄만 남겼다. 권한 목록의 앞부분과, 내려받기와 검증의 줄은 받지 않았다.
+
+```
+$ cd ~/.cache/search-ranking-lab/opensearch/opensearch-3.10.1 && bash -c 'time bin/opensearch-plugin install --batch org.opensearch.plugin:opensearch-knn:3.10.1.0' 2>&1 | tail -15; bin/opensearch-plugin list
+* java.lang.RuntimePermission loadLibrary.opensearchknn_faiss_avx512
+* java.lang.RuntimePermission loadLibrary.opensearchknn_faiss_avx512_spr
+* java.lang.RuntimePermission loadLibrary.opensearchknn_nmslib
+* java.lang.RuntimePermission loadLibrary.opensearchknn_simd
+* java.lang.RuntimePermission loadLibrary.opensearchknn_simd_avx2
+* java.lang.RuntimePermission loadLibrary.opensearchknn_simd_avx512
+* java.lang.RuntimePermission loadLibrary.opensearchknn_simd_avx512_spr
+* java.net.SocketPermission * connect,resolve
+See http://docs.oracle.com/javase/8/docs/technotes/guides/security/permissions.html
+for descriptions of what these permissions allow and the associated risks.
+-> Installed opensearch-knn with folder name opensearch-knn
+
+real	0m7.040s
+user	0m9.357s
+sys	0m1.213s
+analysis-nori
+opensearch-knn
+$ make opensearch-start 2>&1 | tail -3; curl -fs 'http://127.0.0.1:9200/_cat/plugins?v'; grep -E '^(name|version|opensearch.version)=' ~/.cache/search-ranking-lab/opensearch/opensearch-3.10.1/plugins/opensearch-knn/plugin-descriptor.properties
+떴다: http://127.0.0.1:9200
+name            component      version
+<호스트> analysis-nori  3.10.1
+<호스트> opensearch-knn 3.10.1.0
+version=3.10.1.0
+name=opensearch-knn
+opensearch.version=3.10.1
+```
+
+서버의 로그에는 `loaded plugin [opensearch-knn]`이 있었다.
+
+```
+$ grep -iE "knn|error" ~/.cache/search-ranking-lab/opensearch-run/logs/opensearch.log | tail -5
+[2026-12-06T00:04:12,234][INFO ][o.o.t.g.GrpcPlugin       ] [<호스트>] Discovered QueryBuilderProtoConverter extension: org.opensearch.knn.grpc.proto.request.search.query.KNNQueryBuilderProtoConverter (handles: KNN)
+[2026-12-06T00:04:12,353][INFO ][o.o.p.PluginsService     ] [<호스트>] loaded plugin [opensearch-knn]
+[2026-12-06T00:04:17,259][INFO ][o.o.t.g.GrpcPlugin       ] [<호스트>] Processing external converter: org.opensearch.knn.grpc.proto.request.search.query.KNNQueryBuilderProtoConverter (handles: KNN)
+[2026-12-06T00:04:17,259][INFO ][o.o.t.g.GrpcPlugin       ] [<호스트>] Injected registry into converter: org.opensearch.knn.grpc.proto.request.search.query.KNNQueryBuilderProtoConverter
+[2026-12-06T00:04:17,260][INFO ][o.o.t.g.p.r.s.q.QueryBuilderProtoConverterSpiRegistry] [<호스트>] Registered query converter for KNN: org.opensearch.knn.grpc.proto.request.search.query.KNNQueryBuilderProtoConverter
+```
+
+이 서버에서 엔진과 거리를 적지 않은 2차원 `knn_vector` 필드의 임시 색인(`knn-probe`)을 만들고 벡터 세 개를 넣었다. 색인을 만든 뒤의 명령은 모두 빈 응답을 받았고(파이썬이 JSON으로 읽지 못한 오류 출력은 옮기지 않았다), 서버가 멈춰 있었다. 마지막 명령은 색인의 uuid를 서버에서 받지 못해 데이터 폴더 전체에서 `.faiss` 파일을 찾았고, 하나가 나왔다.
+
+```
+$ U=http://127.0.0.1:9200; H='Content-Type: application/json'
+$ curl -fs -XPUT $U/knn-probe -H "$H" -d '{"settings":{"index":{"knn":true,"number_of_shards":1,"number_of_replicas":0}},"mappings":{"properties":{"v":{"type":"knn_vector","dimension":2}}}}'; echo
+{"acknowledged":true,"shards_acknowledged":true,"index":"knn-probe"}
+$ curl -fs -XPOST "$U/knn-probe/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary $'{"index":{"_id":"a"}}\n{"v":[1,0]}\n{"index":{"_id":"b"}}\n{"v":[0,1]}\n{"index":{"_id":"c"}}\n{"v":[0.6,0.8]}\n' | python3 -c 'import json,sys;print("bulk errors:",json.load(sys.stdin)["errors"])'
+(json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0). 이 명령과 다음 두 명령의 Traceback은 옮기지 않았다)
+$ uuid=$(curl -fs "$U/knn-probe/_settings" | python3 -c 'import json,sys;print(json.load(sys.stdin)["knn-probe"]["settings"]["index"]["uuid"])'); ls ~/.cache/search-ranking-lab/opensearch-run/data/nodes/0/indices/$uuid/0/index/ 2>/dev/null || find ~/.cache/search-ranking-lab/opensearch-run/data -path "*$uuid*" -name "*.faiss" -o -path "*$uuid*" -name "*hnsw*" | head
+~/.cache/search-ranking-lab/opensearch-run/data/nodes/0/indices/lU3qxxoZQJ-abI6Nv9GLhA/0/index/_0_165_v.faiss
+```
+
+서버의 로그에는 아래 오류가 있었다. 출력의 `<호스트>`는 이 PC의 이름을 바꾼 것이다.
+
+```
+$ grep -n "UnsatisfiedLinkError\|fatal error in thread" ~/.cache/search-ranking-lab/opensearch-run/logs/opensearch.log | sed 's/DESKTOP-[A-Z0-9]*/<호스트>/g' | cut -c1-250
+145:[2026-12-06T00:04:44,118][ERROR][o.o.b.OpenSearchUncaughtExceptionHandler] [<호스트>] fatal error in thread [opensearch[<호스트>][write][T#1]], exiting
+146:java.lang.UnsatisfiedLinkError: no opensearchknn_faiss in java.library.path: /usr/java/packages/lib:/usr/lib64:/lib64:/lib:/usr/lib
+```
+
+설치된 플러그인 폴더에는 jar 파일만 있고 네이티브 라이브러리(`.so`)가 없다(아래 출력). 위의 `.faiss` 파일과 오류를 근거로, 엔진을 적지 않으면 `faiss` 엔진이 쓰인다고 보았다(추론). 플러그인의 원문으로 확인하지는 않았다. `faiss`의 네이티브 라이브러리가 전체 배포본에 들어 있을 것으로 본 것도 추론이고, 전체 배포본은 크기만 확인했다(아래).
+
+```
+$ P=~/.cache/search-ranking-lab/opensearch/opensearch-3.10.1; find $P/plugins/opensearch-knn -type f | sed "s|$P/||" | sort; find $P -name "*.so*" | grep -i knn | head
+plugins/opensearch-knn/LICENSE.txt
+plugins/opensearch-knn/NOTICE.txt
+plugins/opensearch-knn/commons-lang3-3.18.0.jar
+plugins/opensearch-knn/httpclient5-5.6.5.jar
+plugins/opensearch-knn/httpcore5-5.4.4.jar
+plugins/opensearch-knn/httpcore5-h2-5.4.4.jar
+plugins/opensearch-knn/jna-platform-5.16.0.jar
+plugins/opensearch-knn/opensearch-knn-3.10.1.0.jar
+plugins/opensearch-knn/oshi-core-6.4.13.jar
+plugins/opensearch-knn/plugin-descriptor.properties
+plugins/opensearch-knn/plugin-security.policy
+plugins/opensearch-knn/remote-index-build-client-3.10.1.0.jar
+plugins/opensearch-knn/slf4j-api-2.0.17.jar
+```
+
+서버를 다시 띄우고 임시 색인을 지웠다. 기준선과 nori 색인은 처음에 red였다가 green이 되었고 문서 수는 그대로였다.
+
+```
+$ make opensearch-start 2>&1 | tail -2; curl -s -XDELETE http://127.0.0.1:9200/knn-probe; echo; curl -s "http://127.0.0.1:9200/_cat/indices?v&h=health,index,docs.count"
+떴다: http://127.0.0.1:9200
+{"acknowledged":true}
+health index    docs.count
+red    baseline           
+red    nori               
+$ curl -s "http://127.0.0.1:9200/_cluster/health?wait_for_status=green&timeout=60s&filter_path=status,unassigned_shards"; echo; curl -s "http://127.0.0.1:9200/_cat/indices?v&h=health,index,docs.count"
+{"status":"green","unassigned_shards":0}
+health index    docs.count
+green  baseline     112601
+green  nori         112601
+```
+
+같은 임시 색인을 `lucene` 엔진으로 만들자 색인과 검색이 되었다. 세 점수(1.0, 0.5556, 0.3333)는 `l2` 거리의 점수 1 / (1 + 거리²)와 맞는다(추론: 거리²가 0, 0.8, 2이다). 서버는 매핑에 `space_type: l2`와 빈 `parameters`를 채워 돌려주었다. 전체 배포본의 크기는 배포처에 HEAD 요청을 보내 확인했다.
+
+```
+$ curl -s -XPUT $U/knn-probe -H "$H" -d '{"settings":{"index":{"knn":true,"number_of_shards":1,"number_of_replicas":0}},"mappings":{"properties":{"v":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene"}}}}}'; echo
+{"acknowledged":true,"shards_acknowledged":true,"index":"knn-probe"}
+$ curl -s -XPOST "$U/knn-probe/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary $'{"index":{"_id":"a"}}\n{"v":[1,0]}\n{"index":{"_id":"b"}}\n{"v":[0,1]}\n{"index":{"_id":"c"}}\n{"v":[0.6,0.8]}\n' | python3 -c 'import json,sys;print("bulk errors:",json.load(sys.stdin)["errors"])'
+bulk errors: False
+$ curl -s "$U/knn-probe/_search" -H "$H" -d '{"size":3,"query":{"knn":{"v":{"vector":[1,0],"k":3}}},"_source":false}' | python3 -c 'import json,sys;print([(h["_id"],h["_score"]) for h in json.load(sys.stdin)["hits"]["hits"]])'
+[('a', 1.0), ('c', 0.5555556), ('b', 0.33333334)]
+$ curl -s "$U/knn-probe/_mapping" ; echo
+{"knn-probe":{"mappings":{"properties":{"v":{"type":"knn_vector","dimension":2,"method":{"engine":"lucene","space_type":"l2","name":"hnsw","parameters":{}}}}}}}
+$ curl -s -XDELETE $U/knn-probe; echo; curl -s -o /dev/null -w 'server %{http_code}\n' $U
+{"acknowledged":true}
+server 200
+$ curl -sI https://artifacts.opensearch.org/releases/bundle/opensearch/3.10.1/opensearch-3.10.1-linux-x64.tar.gz | grep -iE "^HTTP|content-length"
+HTTP/2 200 
+content-length: 1096521534
+```
+
+`$U`는 `http://127.0.0.1:9200`, `$H`는 `Content-Type: application/json`이다.
+
+**서버의 동작 세 가지**
+
+코드를 쓰기 전에 `lucene` 엔진의 임시 색인으로 세 가지를 확인했다. 서버가 매핑에 기본값을 채워 넣으므로, `search.run`이 색인의 매핑을 설정 파일과 대조할 때 `knn_vector` 필드의 `method`에서는 설정 파일에 없고 값이 이 기본값(`l2`, 빈 `parameters`)과 같은 열쇠만 빼고 비교한다(검토 뒤의 규칙, 아래 「검토」). 다른 필드는 전처럼 그대로 비교한다. `knn` 질의에 기준선의 정렬을 붙인 `_msearch`가 오류 없이 100건을 점수의 내림차순으로 돌려주었다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/knn_probe.py
+"""Lucene 엔진의 k-NN 색인에서 서버의 동작 세 가지를 확인한다. 저장소에 넣지 않는다. 임시 색인은 끝에 지운다."""
+import json
+import random
+
+from search.index import request
+
+INDEX = "knn-probe"
+rng = random.Random(13)
+mapping = {"settings": {"index": {"knn": True, "number_of_shards": 1, "number_of_replicas": 0}},
+           "mappings": {"dynamic": "strict", "properties": {
+               "docid": {"type": "keyword"},
+               "vector": {"type": "knn_vector", "dimension": 4, "method": {"name": "hnsw", "engine": "lucene"}}}}}
+request("DELETE", f"/{INDEX}?ignore_unavailable=true")
+request("PUT", f"/{INDEX}", json.dumps(mapping).encode())
+print("1. 서버가 돌려준 매핑:", json.dumps(request("GET", f"/{INDEX}/_mapping")[INDEX]["mappings"]["properties"]["vector"]))
+lines = []
+for i in range(150):
+    lines.append(json.dumps({"index": {"_id": f"d{i:03}"}}))
+    lines.append(json.dumps({"docid": f"d{i:03}", "vector": [rng.random() for _ in range(4)]}))
+response = request("POST", f"/{INDEX}/_bulk?refresh=true", ("\n".join(lines) + "\n").encode())
+print("   bulk 오류:", response["errors"])
+search = {"size": 100, "query": {"knn": {"vector": {"vector": [0.5, 0.5, 0.5, 0.5], "k": 100}}},
+          "sort": [{"_score": "desc"}, {"docid": "asc"}], "_source": False}
+body = "".join("{}\n" + json.dumps(search) + "\n" for _ in range(2))
+responses = request("POST", f"/{INDEX}/_msearch", body.encode())["responses"]
+for r in responses:
+    hits = r["hits"]["hits"]
+    scores = [h["sort"][0] for h in hits]
+    print("2. _msearch + sort: 오류", "error" in r, "결과", len(hits), "건, 점수가 내림차순", scores == sorted(scores, reverse=True),
+          "_score 칸", hits[0].get("_score"))
+request("DELETE", f"/{INDEX}")
+settings = request("GET", "/_cluster/settings?include_defaults=true&filter_path=defaults.http.max_content_length")
+print("3. http.max_content_length 기본값:", settings)
+nodes = request("GET", "/_nodes/stats/jvm?filter_path=nodes.*.jvm.mem.heap_max_in_bytes")
+print("   힙 최대:", [n["jvm"]["mem"]["heap_max_in_bytes"] / 2**30 for n in nodes["nodes"].values()], "GiB")
+$ PYTHONPATH=. uv run python <임시 폴더>/knn_probe.py; curl -s "http://127.0.0.1:9200/_cat/indices?h=index"
+1. 서버가 돌려준 매핑: {"type": "knn_vector", "dimension": 4, "method": {"engine": "lucene", "space_type": "l2", "name": "hnsw", "parameters": {}}}
+   bulk 오류: False
+2. _msearch + sort: 오류 False 결과 100 건, 점수가 내림차순 True _score 칸 0.9336516
+2. _msearch + sort: 오류 False 결과 100 건, 점수가 내림차순 True _score 칸 0.9336516
+3. http.max_content_length 기본값: {'defaults': {'http': {'max_content_length': '100mb'}}}
+   힙 최대: [1.0] GiB
+baseline
+nori
+```
+
+**기본값의 출처**
+
+`lucene` 엔진의 HNSW 기본값은 k-NN 저장소의 `3.10.1.0` 태그(커밋 `1d314c0173b3`)에서 받은 두 파일로 확인했다. `LuceneHNSWMethod.java`는 `m`과 `ef_construction`의 기본값으로 `KNNSettings`의 두 상수를 쓴다. 검색할 때 후보를 몇 개 보는지(`ef_search`가 `lucene` 엔진에 어떻게 쓰이는지)는 원문으로 확인하지 못했다.
+
+```
+$ curl -fsS https://api.github.com/repos/opensearch-project/k-NN/git/ref/tags/3.10.1.0 | python3 -c 'import json,sys;d=json.load(sys.stdin);print("태그",d["ref"],d["object"]["type"],d["object"]["sha"][:12])'
+태그 refs/tags/3.10.1.0 commit 1d314c0173b3
+$ grep -n "INDEX_KNN_DEFAULT_ALGO_PARAM_M =\|INDEX_KNN_DEFAULT_ALGO_PARAM_EF_CONSTRUCTION =\|INDEX_KNN_DEFAULT_ALGO_PARAM_EF_SEARCH =\|INDEX_KNN_DEFAULT_SPACE_TYPE =" KNNSettings.java
+143:    public static final String INDEX_KNN_DEFAULT_SPACE_TYPE = "l2";
+147:    public static final Integer INDEX_KNN_DEFAULT_ALGO_PARAM_M = 16;
+148:    public static final Integer INDEX_KNN_DEFAULT_ALGO_PARAM_EF_SEARCH = 100;
+149:    public static final Integer INDEX_KNN_DEFAULT_ALGO_PARAM_EF_CONSTRUCTION = 100;
+$ grep -n "METHOD_PARAMETER_M\|EF_CONSTRUCTION" LuceneHNSWMethod.java
+24:import static org.opensearch.knn.common.KNNConstants.METHOD_PARAMETER_EF_CONSTRUCTION;
+25:import static org.opensearch.knn.common.KNNConstants.METHOD_PARAMETER_M;
+65:                METHOD_PARAMETER_M,
+66:                new Parameter.IntegerParameter(METHOD_PARAMETER_M, KNNSettings.INDEX_KNN_DEFAULT_ALGO_PARAM_M, (v, context) -> v > 0)
+69:                METHOD_PARAMETER_EF_CONSTRUCTION,
+71:                    METHOD_PARAMETER_EF_CONSTRUCTION,
+72:                    KNNSettings.INDEX_KNN_DEFAULT_ALGO_PARAM_EF_CONSTRUCTION,
+```
+
+두 파일은 `https://raw.githubusercontent.com/opensearch-project/k-NN/3.10.1.0/src/main/java/org/opensearch/knn/` 아래의 `index/KNNSettings.java`와 `index/engine/lucene/LuceneHNSWMethod.java`이다. 위의 grep은 받은 폴더에서 실행했고, 앞의 grep에서 출력에 영향이 없는 패턴 셋은 이 기록에서 뺐다.
+
+**임베딩**
+
+`embed/vectors.py`(`make embed`)가 부분집합 파일의 줄 순서대로 문단을, 질의 파일의 줄 순서대로 질의를 임베딩한다. 벡터는 32비트 실수로 이어 써서 저장소 밖(`~/.cache/search-ranking-lab/embeddings/e5-small-torch/`)에 두고, 목록 파일(`artifacts/embeddings/e5-small-torch.json`)에 모델, 리비전, 실행 방식, 벡터 파일의 해시와 입력 해시를 적는다(계획 4.1절 15번). 색인과 검색은 벡터 파일의 해시를 목록 파일과 대조한 뒤 읽는다.
+
+먼저 앞의 1,000문단만 임베딩해 보았다(인자 `1000`). 벡터의 길이는 모두 1이었다. 1,000문단 가운데 16개가 512토큰에서 잘렸다.
+
+```
+$ bash -c 'time uv run --group embed python -m embed.vectors 1000' 2>&1 | grep -v Warning | tail -12
+intfloat/multilingual-e5-small (torch): 문단 1,000개, 질의 213개
+Token indices sequence length is longer than the specified maximum sequence length for this model (605 > 512). Running this sequence through the model will result in indexing errors
+  passages.f32: 1,000 / 1,000
+  queries.f32: 213 / 213
+passages: 1,000개, 50.8초, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 16개
+queries: 213개, 8.4초, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 0개
+
+real	2m1.066s
+user	8m38.096s
+sys	0m19.462s
+```
+
+`Token indices sequence length …` 줄은 토크나이저가 잘리기 전의 길이를 세면서 낸 경고다. 잘린 입력의 수를 세려고 자르지 않고 토큰화했기 때문이다(추론). 임베딩할 때는 `max_seq_length` 512에서 잘린다.
+
+속도(19.7문단/초)가 이슈 #9에서 잰 PyTorch 71.1문단/초보다 훨씬 낮았다. 시험 실행 직후의 부하 평균은 23.99(1분), 21.08(5분), 18.09(15분)였고 논리 코어는 24개다. 이 부하가 어디서 왔는지는 출력으로 보이지 않았다. 부하가 이슈 #9 때와 달라서, 이 세션에서 잰 임베딩 속도는 이슈 #9의 값과 비교하지 않는다.
+
+```
+$ uptime; nproc
+ 00:17:42 up 58 min,  0 user,  load average: 23.99, 21.08, 18.09
+24
+```
+
+벡터 파일의 줄 순서가 입력 순서와 같은지는, 시험 실행의 파일에서 첫 문단, 마지막 문단, 마지막 질의의 줄을 그 글을 따로 임베딩한 벡터와 비교해 보였다. 세 코사인 유사도가 모두 1.0이었다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/check_order.py
+"""시험 실행(앞 1,000문단)의 벡터 파일에서 첫 줄과 마지막 줄이 그 문단을 따로 임베딩한 벡터와 같은지 본다. 저장소에 넣지 않는다."""
+import json
+import os
+import tomllib
+
+from corpus.subset import CACHE
+from embed.vectors import CONFIG, passage_input, query_input, read_vectors
+from search.run import TOPICS, read_topics
+
+os.environ["HF_HOME"] = str(CACHE / "huggingface")
+from sentence_transformers import SentenceTransformer
+
+config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+out = CACHE / "embeddings" / config["output"]
+passages = read_vectors(out / "passages.f32", config["dims"])
+queries = read_vectors(out / "queries.f32", config["dims"])
+print("문단 벡터", len(passages), "개, 질의 벡터", len(queries), "개, 차원", len(passages[0]))
+with (CACHE / "subset" / "passages.jsonl").open(encoding="utf-8") as lines:
+    rows = [json.loads(line) for _, line in zip(range(1000), lines)]
+encoder = SentenceTransformer(config["name"], revision=config["revision"], backend=config["backend"])
+encoder.max_seq_length = config["max_tokens"]
+topics = list(read_topics(TOPICS).values())
+for name, text, stored in [
+    ("첫 문단", passage_input(rows[0], config["passage_prefix"]), passages[0]),
+    ("마지막 문단", passage_input(rows[-1], config["passage_prefix"]), passages[-1]),
+    ("마지막 질의", query_input(topics[-1], config["query_prefix"]), queries[-1]),
+]:
+    alone = encoder.encode([text])[0].tolist()
+    print(name, "코사인", round(sum(a * b for a, b in zip(alone, stored)), 6))
+$ PYTHONPATH=. uv run --group embed python <임시 폴더>/check_order.py 2>&1 | grep -v -i warn
+문단 벡터 1000 개, 질의 벡터 213 개, 차원 384
+첫 문단 코사인 1.0
+마지막 문단 코사인 1.0
+마지막 질의 코사인 1.0
+```
+
+그 뒤 부분집합 전체를 임베딩했다. 문단 112,601개에 2,995.7초(37.6문단/초)가 걸렸다. 앞뒤의 `uptime`에서 1분 · 5분 · 15분 부하 평균은 18.38 ~ 25.40이었다. 진행 줄은 마지막 줄만 옮겼다. 벡터의 길이는 0.9999998 ~ 1.0000001이고, 문단 731개가 512토큰에서 잘렸다. 벡터 파일의 크기는 112,601 × 384 × 4바이트와 같다.
+
+```
+$ (uptime; bash -c 'time uv run --group embed python -m embed.vectors'; uptime) > <임시 폴더>/embed-full.log 2>&1
+$ grep -v -i warn <임시 폴더>/embed-full.log   # 진행 줄은 마지막 줄만 남겼다
+ 00:19:06 up  1:00,  0 user,  load average: 23.18, 21.22, 18.38
+intfloat/multilingual-e5-small (torch): 문단 112,601개, 질의 213개
+Token indices sequence length is longer than the specified maximum sequence length for this model (605 > 512). Running this sequence through the model will result in indexing errors
+  passages.f32: 112,601 / 112,601
+  queries.f32: 213 / 213
+passages: 112,601개, 2995.7초, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 731개
+queries: 213개, 0.6초, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 0개
+
+real	51m6.086s
+user	473m10.201s
+sys	15m56.321s
+ 01:10:12 up  1:51,  0 user,  load average: 20.38, 25.40, 24.88
+$ ls -l ~/.cache/search-ranking-lab/embeddings/e5-small-torch/
+total 169228
+-rw-r--r-- 1 <사용자> <사용자> 172955136 Dec  6 01:10 passages.f32
+-rw-r--r-- 1 <사용자> <사용자>   327168 Dec  6 01:10 queries.f32
+$ cat artifacts/embeddings/e5-small-torch.json
+{
+  "model": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "backend": "torch",
+  "dims": 384,
+  "versions": {
+    "sentence-transformers": "5.7.0",
+    "torch": "2.15.0+cpu"
+  },
+  "limit": null,
+  "outputs": {
+    "passages": {
+      "path": "embeddings/e5-small-torch/passages.f32",
+      "sha256": "59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b",
+      "count": 112601,
+      "seconds": 2995.7,
+      "norm": {
+        "min": 0.9999998211860657,
+        "max": 1.0000001192092896
+      },
+      "truncated": 731
+    },
+    "queries": {
+      "path": "embeddings/e5-small-torch/queries.f32",
+      "sha256": "d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d",
+      "count": 213,
+      "seconds": 0.6,
+      "norm": {
+        "min": 0.9999998807907104,
+        "max": 1.0000001192092896
+      },
+      "truncated": 0
+    }
+  },
+  "inputs": {
+    "embed/model.toml": "75385990ecae45d99199d6b2721798505b633dba40a0eec1b4a718ce594a8cda",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7",
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8"
+  }
+}
+```
+
+**색인과 검색**
+
+벡터 색인에 문단 112,601개를 넣는 데 35.7초가 걸렸다(색인을 만들고 넣고 새로 고친 시간, 한 번 잰 값). 이 PC의 부하가 아직 높았다.
+
+```
+$ (uptime; bash -c 'time make index INDEX=vector'; uptime; curl -s "http://127.0.0.1:9200/_cat/indices?v&h=health,index,docs.count,store.size") > <임시 폴더>/index-vector.log 2>&1; cat <임시 폴더>/index-vector.log
+ 01:10:23 up  1:51,  0 user,  load average: 17.48, 24.61, 24.63
+uv run python -m search.index queries/opensearch/index/vector.json
+색인 vector: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 35.7초
+
+real	0m53.584s
+user	0m26.098s
+sys	0m2.994s
+ 01:11:17 up  1:52,  0 user,  load average: 7.99, 20.76, 23.31
+health index    docs.count store.size
+green  vector       112601    201.1mb
+green  baseline     112601     93.7mb
+green  nori         112601     72.2mb
+```
+
+검색은 질의 213개 모두에 100건을 돌려주었다. 결과 파일의 목록 파일은 임베딩의 목록 파일을 입력으로 적는다.
+
+```
+$ bash -c 'time make search INDEX=vector' 2>&1; cat artifacts/runs/vector.json; head -3 artifacts/runs/vector.trec; wc -l artifacts/runs/vector.trec
+uv run python -m search.run queries/opensearch/search/vector.json
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.5초
+
+real	0m1.085s
+user	0m0.131s
+sys	0m0.079s
+{
+  "output": "artifacts/runs/vector.trec",
+  "sha256": "1a4493b935d89bfb2c2c3460a1a7fb2d7ba4692ae12b0ee882d48eeab419c57d",
+  "opensearch": {
+    "version": "3.10.1",
+    "lucene": "10.6.0"
+  },
+  "inputs": {
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8",
+    "queries/opensearch/index/vector.json": "a3d4bde04aa5982365986028d50e2634dc24ba3f79c94ae1c0fc0633697fd84f",
+    "queries/opensearch/search/vector.json": "f4aa927484bdbf666a7f939433e1d0d6989938c11b13425ba03d9f35bd28affd",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7",
+    "artifacts/embeddings/e5-small-torch.json": "5201b79186fb6146b51384543f742717ddcb121df73eaaab9920aa64956f2abb"
+  },
+  "queries": {
+    "searched": 213,
+    "no_results": []
+  }
+}
+2 Q0 317339#6 1 100 vector
+2 Q0 317339#5 2 99 vector
+2 Q0 317339#8 3 98 vector
+21300 artifacts/runs/vector.trec
+```
+
+k-NN 플러그인을 설치하고 `search.run`을 고친 뒤에, 기준선과 nori도 다시 검색했다. 이 명령은 임베딩이 도는 동안, 곧 위의 벡터 색인과 검색보다 먼저 실행했다. 두 검색 결과 파일과 목록 파일이 바뀌지 않았다(`git status`가 `artifacts/runs/`에 아무것도 내지 않는다). 이때는 색인을 다시 만들지 않았다. 고친 색인 코드로 세 색인을 모두 다시 만든 것은 아래 「검토」에 있다.
+
+```
+$ make search 2>&1 | tail -1; make search INDEX=nori 2>&1 | tail -1; git status --short artifacts/; git diff --stat artifacts/
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 1.2초
+검색 결과 nori: 질의 213개, 결과가 100건보다 적은 질의 1개 (결과가 없는 질의 []), 검색 1.1초
+?? artifacts/embeddings/
+```
+
+같은 색인을 다시 만들었을 때 HNSW가 같은 검색 결과 파일을 내는지는 이때 확인하지 않았다. 검토 뒤에 다시 만들었더니 달라졌다(아래 「검토」).
+
+**결과 표**
+
+```
+$ bash -c 'time make eval' 2>&1; uv run pytest eval search embed -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|passed|failed"
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | [`eval/experiments/vector.toml`](eval/experiments/vector.toml) | 0.6960 | +0.3559 [+0.3048, +0.4074] | +0.3559 [+0.3048, +0.4074] | 0.9746 | 0.7552 |  |
+
+| 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |
+|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 146 | 19 | 48 |
+
+real	0m1.199s
+user	0m0.807s
+sys	0m0.060s
+58 passed, 1 xfailed in 10.42s
+```
+
+이 표는 처음 만든 벡터 색인의 값이다. 처음 색인에서 벡터 줄의 nDCG@10은 이 부분집합과 dev 질의 213개에서 0.6960이고, 기준선과의 차이는 +0.3559 [+0.3048, +0.4074]다. 지금 결과 표에 있는 값은 검토 뒤에 다시 만든 색인의 것이다(아래 「검토」). 이 값을 보고 벡터 검색의 설정을 바꾸지 않았다(원칙 6). 검사 5(공개 평가 도구와의 대조)는 `artifacts/runs/`의 모든 검색 결과 파일에 적용되므로 고치지 않고 이 파일에도 적용되었고, 위의 `eval` 검사에 들어 있다.
+
+**모델 카드의 MIRACL**
+
+README의 한계에 적은 문장은 받아 둔 모델 저장소(리비전 `614241f622f53c4eeff9890bdc4f31cfecc418b3`)의 `README.md`(모델 카드)에서 옮겼다. 지도 학습 단계(「Second stage: supervised fine-tuning」)의 데이터 목록에 MIRACL이 있고, 정답이 있는 데이터셋은 학습 세트만 썼다고 적는다. 한국어가 그 16개 언어에 들어가는지는 모델 카드로 확인하지 못했다.
+
+```
+$ grep -n -i "miracl\|supervised\|fine-tun" ~/.cache/search-ranking-lab/huggingface/hub/models--intfloat--multilingual-e5-small/snapshots/614241f622f53c4eeff9890bdc4f31cfecc418b3/README.md | head -12
+18382:| [Miscellaneous unsupervised SBERT data](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | -                                     | 10M             |
+18384:**Second stage**: supervised fine-tuning
+18399:| [MIRACL](https://huggingface.co/datasets/miracl/miracl)                                                                             | 16 languages | 40k             |
+18401:For all labeled datasets, we only use its training set for fine-tuning.
+```
+
+**embed 묶음 없이**
+
+`make eval` · `make test` · CI는 embed 묶음 없이 돌아야 한다(티켓). embed 묶음을 넣지 않은 임시 가상 환경을 만들어 검사, 타입 검사, 결과 표 스크립트를 돌렸다. torch와 sentence-transformers는 그 환경에 없다. 검사 하나가 실패한 것은 이 절에 아직 `make test`의 출력이 없어서다(`checks/test_log.py`). numpy는 그 환경에도 있다(출력이 없는 줄). GitHub Actions(CI)는 첫 push 전이어서 아직 돈 적이 없다.
+
+```
+$ V=<임시 폴더>/venv-noembed; export UV_PROJECT_ENVIRONMENT=$V; uv sync -q 2>&1 | tail -2; $V/bin/python -c "import torch" 2>&1 | tail -1; $V/bin/python -c "import sentence_transformers" 2>&1 | tail -1; $V/bin/python -c "import numpy" 2>&1 | tail -1; uv run --no-sync pytest -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|passed|failed"; uv run --no-sync mypy eval corpus search checks embed | tail -1; uv run --no-sync python -m eval.table >/dev/null && git diff --stat README.md
+ModuleNotFoundError: No module named 'torch'
+ModuleNotFoundError: No module named 'sentence_transformers'
+FAILED checks/test_log.py::test_every_issue_section_of_the_log_has_a_test_run
+1 failed, 81 passed, 1 xfailed in 10.77s
+Success: no issues found in 30 source files
+ README.md | 7 +++++++
+ 1 file changed, 7 insertions(+)
+```
+
+마지막 줄의 README 변경은 이 이슈에서 더한 벡터 줄과 설명, 한계 절이다.
+
+**검토**
+
+이 절을 쓴 뒤 코드 검토(`/code-review`)를 표준 축과 명세 축으로 한 번씩 돌렸다. 지적과 한 일이다.
+
+| 지적 | 축 | 한 일 |
+|---|---|---|
+| `search/index.py`가 기준선 · nori의 부분집합 파일도 통째로 메모리에 읽고, 재는 시간에서 파일 읽기가 빠짐. 기준선 · nori 색인은 다시 만들지 않음 | 표준 | 전처럼 파일을 읽으면서 보내게 되돌리고, 세 색인을 모두 다시 만들었다(아래). 벡터 파일을 읽고 해시를 대조하는 시간은 재는 시간에 넣지 않았고 코드에 그렇게 적었다 |
+| 매핑 대조가 knn 필드의 서버 기본값을 값과 상관없이 빼서, 서버의 거리나 매개변수가 달라져도 통과함 | 표준 · 명세 | 기본값(`l2`, 빈 `parameters`)과 같은 값만 빼게 했다. 거리가 코사인이거나 `m`이 64인 매핑은 다르다고 판정한다(아래 출력) |
+| 임베딩 목록 파일의 입력 해시를 지금 파일과 대조하는 것이 없음(검사 지점 「입력을 바꾸고 다시 돌리지 않은 경우를 잡는다」) | 명세 | `embed/test_vectors.py`의 목록 파일 검사가 입력 해시를 대조하고, 시험 실행(`limit`)의 목록 파일이 아닌지도 본다 |
+| 임베딩 목록 파일에 걸린 시간(`seconds`)이 있어서, 같은 벡터를 다시 만들어도 목록 파일의 해시가 바뀜 | 표준 | 목록 파일에서 빼고 출력만 하게 했다. 이미 만든 목록 파일에서는 두 값을 스크립트로 지웠다. 벡터 파일은 다시 만들지 않았고 해시가 그대로다(아래) |
+| `pyproject.toml`의 mypy 예외에 numpy를 더한 이유가 없음. numpy는 embed 묶음이 없는 환경에도 있다 | 표준 | 예외에서 뺐다. 타입 검사는 그대로 통과한다(이 절 끝의 `make test typecheck`) |
+| 줄 순서 확인이 1,000문단(`CHUNK` 4,096보다 작다)에서만 됨 | 표준 | 전체 벡터 파일에서 경계 앞뒤 줄로 다시 확인했다(아래) |
+| `faiss`가 기본 엔진이라는 것과, 그 라이브러리가 전체 배포본에 있다는 것을 사실처럼 씀. `.faiss` 파일과 서버를 멈춘 명령의 출력이 없음 | 표준 | 이 절, 계획 4.1절 24번, `queries/README.md`, 검사의 주석에서 추론이라고 밝히고, 명령과 출력을 「k-NN 플러그인」에 더했다 |
+| 「수십 MB」, 「무관한 프로세스」, 「부하 평균 20 ~ 25」가 출력을 넘어섬 | 표준 | 추정의 계산을 적고, 부하는 `uptime`의 값으로만 적었다 |
+| 기준선 · nori를 다시 검색한 출력이 벡터 검색보다 먼저였는데 뒤에 놓임 | 표준 | 먼저 실행했다고 밝혔다 |
+| 계획 4.1절 24번의 「RRF의 두 입력이 한 서버에서」가 기록에 없음 | 표준 | 사용자에게 물을 때 든 이유로 「정한 것」 표에 적었다 |
+| 계획 4.1절 22번의 정렬이 BM25 점수만 말함 | 표준 | 24번에 「정렬과 검색 결과 파일의 형식은 22번과 같다」를 더했다 |
+| README의 한계가 「한국어가 16개 언어에 들어갔는지 확인하지 못했다」를 빠뜨림 | 명세 | 더했다 |
+| 시험 실행(인자)이 진짜 벡터 파일과 목록 파일을 덮어씀 | 명세 | 고치지 않았다. 목록 파일에 `limit`이 남고 위의 목록 파일 검사가 실패하며, 색인할 때 벡터 수와 부분집합 줄 수가 달라 멈춘다(`zip(strict=True)`) |
+| 검색에서 질의 벡터와 질의를 짝짓는 것이 수의 대조로만 지켜짐 | 명세 | 고치지 않았다. 둘 다 질의 파일의 줄 순서다. 전체 실행의 질의 벡터 파일에서 첫 질의와 마지막 질의의 줄을 코사인으로 확인했다(아래, 재검토의 지적) |
+| `runs/vector.json`에 k-NN 플러그인의 판이 없음 | 표준(판단) | 고치지 않았다. 플러그인의 판은 OpenSearch의 판(3.10.1)에 묶여 있어서 목록 파일의 `opensearch.version`으로 갈음했다(추론) |
+| 부분집합 해시 대조의 중복, 벡터 색인을 세 방법으로 알아봄, `vector_file`의 문자열 인자, `PLACEHOLDER`의 이름, `TOPICS`를 둔 곳 | 표준(판단) | 고치지 않았다. 지금 쓰는 곳이 둘씩이어서 묶지 않았다 |
+
+임베딩 목록 파일에서 걸린 시간을 지우고 벡터 파일의 해시를 다시 냈다. 목록 파일의 두 해시와 같다.
+
+```
+$ sha256sum artifacts/embeddings/e5-small-torch.json
+5201b79186fb6146b51384543f742717ddcb121df73eaaab9920aa64956f2abb  artifacts/embeddings/e5-small-torch.json
+$ python3 - <<'EOF'
+import json, pathlib
+p = pathlib.Path("artifacts/embeddings/e5-small-torch.json")
+m = json.loads(p.read_text(encoding="utf-8"))
+for output in m["outputs"].values():
+    print("지우는 값", output.pop("seconds"))
+p.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+EOF
+지우는 값 2995.7
+지우는 값 0.6
+$ cd ~/.cache/search-ranking-lab && sha256sum embeddings/e5-small-torch/passages.f32 embeddings/e5-small-torch/queries.f32; cd - >/dev/null; grep -n '"sha256"' artifacts/embeddings/e5-small-torch.json; grep -c seconds artifacts/embeddings/e5-small-torch.json
+59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b  embeddings/e5-small-torch/passages.f32
+d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d  embeddings/e5-small-torch/queries.f32
+14:      "sha256": "59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b",
+24:      "sha256": "d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d",
+0
+```
+
+전체 벡터 파일에서 `CHUNK`의 경계 앞뒤 줄과 마지막 줄을 따로 임베딩한 벡터와 비교했다. 네 코사인 유사도가 모두 1.0이다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/check_order_full.py
+"""전체 벡터 파일에서 CHUNK(4,096)의 경계 앞뒤 줄과 마지막 줄이 그 문단을 따로 임베딩한 벡터와 같은지 본다. 저장소에 넣지 않는다."""
+import json
+import os
+import tomllib
+
+from corpus.subset import CACHE
+from embed.vectors import CHUNK, CONFIG, passage_input, read_vectors
+
+os.environ["HF_HOME"] = str(CACHE / "huggingface")
+from sentence_transformers import SentenceTransformer
+
+config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+passages = read_vectors(CACHE / "embeddings" / config["output"] / "passages.f32", config["dims"])
+with (CACHE / "subset" / "passages.jsonl").open(encoding="utf-8") as lines:
+    rows = [json.loads(line) for line in lines]
+print("문단 벡터", len(passages), "개, 부분집합", len(rows), "줄")
+encoder = SentenceTransformer(config["name"], revision=config["revision"], backend=config["backend"])
+encoder.max_seq_length = config["max_tokens"]
+for i in (CHUNK - 1, CHUNK, 2 * CHUNK, len(rows) - 1):
+    alone = encoder.encode([passage_input(rows[i], config["passage_prefix"])])[0].tolist()
+    print(f"{i}번째 줄 코사인", round(sum(a * b for a, b in zip(alone, passages[i])), 6))
+$ PYTHONPATH=. uv run --group embed python <임시 폴더>/check_order_full.py 2>&1 | grep -v -i warn
+문단 벡터 112601 개, 부분집합 112601 줄
+4095번째 줄 코사인 1.0
+4096번째 줄 코사인 1.0
+8192번째 줄 코사인 1.0
+112600번째 줄 코사인 1.0
+```
+
+고친 매핑 대조를 서버 없이 함수로 불러 보았다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/check_defaults.py
+"""search.run의 매핑 대조가 서버의 기본값이 바뀐 경우를 걸러 내는지 본다. 서버 없이 함수만 부른다. 저장소에 넣지 않는다."""
+import json
+
+from corpus.subset import REPO
+from search.run import _without_server_defaults
+
+expected = json.loads((REPO / "queries/opensearch/index/vector.json").read_text(encoding="utf-8"))["mappings"]
+field = expected["properties"]["vector"]
+for name, method in [
+    ("지금 서버가 돌려주는 값", {"engine": "lucene", "space_type": "l2", "name": "hnsw", "parameters": {}}),
+    ("거리가 코사인", {"engine": "lucene", "space_type": "cosinesimil", "name": "hnsw", "parameters": {}}),
+    ("m이 64", {"engine": "lucene", "space_type": "l2", "name": "hnsw", "parameters": {"m": 64}}),
+]:
+    server = {**expected, "properties": {**expected["properties"], "vector": {**field, "method": method}}}
+    print(name, "→ 설정 파일과 같음" if _without_server_defaults(server, expected) == expected else "→ 다름(make search가 멈춘다)")
+for index in ("baseline", "nori"):
+    mapping = json.loads((REPO / f"queries/opensearch/index/{index}.json").read_text(encoding="utf-8"))["mappings"]
+    print(index, "매핑은 그대로 돌아옴", _without_server_defaults(mapping, mapping) == mapping)
+$ PYTHONPATH=. uv run python <임시 폴더>/check_defaults.py
+지금 서버가 돌려주는 값 → 설정 파일과 같음
+거리가 코사인 → 다름(make search가 멈춘다)
+m이 64 → 다름(make search가 멈춘다)
+baseline 매핑은 그대로 돌아옴 True
+nori 매핑은 그대로 돌아옴 True
+```
+
+고친 코드로 세 색인을 다시 만들고 다시 검색했다. 기준선과 nori의 검색 결과 파일과 목록 파일은 바뀌지 않았다(추적되는 두 파일에 `git diff`가 없다). 이때는 이 PC의 부하가 낮았다(시작할 때 1분 부하 평균 0.62). 이 출력의 색인 시간은 한 번 잰 값이고, 색인 시간과 지연 시간은 이슈 #16이 잰다.
+
+```
+$ (uptime; for i in baseline nori vector; do make index INDEX=$i 2>&1 | tail -1; done; for i in baseline nori vector; do make search INDEX=$i 2>&1 | tail -1; done; uptime; git status --short artifacts/; git diff --stat artifacts/; sha256sum artifacts/runs/*.trec) > <임시 폴더>/reindex-all.log 2>&1; cat <임시 폴더>/reindex-all.log
+ 01:21:37 up  2:02,  0 user,  load average: 0.62, 3.04, 12.24
+색인 baseline: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 7.2초
+색인 nori: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 30.0초
+색인 vector: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 50.5초
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 0.1초
+검색 결과 nori: 질의 213개, 결과가 100건보다 적은 질의 1개 (결과가 없는 질의 []), 검색 0.2초
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.3초
+ 01:23:11 up  2:04,  0 user,  load average: 1.10, 2.57, 11.17
+?? artifacts/embeddings/
+?? artifacts/runs/vector.json
+?? artifacts/runs/vector.trec
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  artifacts/runs/baseline.trec
+f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e  artifacts/runs/nori.trec
+3285fc0d567beb22bb195f22e651c185e4b44d885fa0e8bd76b0c61eb19163db  artifacts/runs/vector.trec
+```
+
+벡터 검색 결과 파일은 달라졌다. 처음 색인의 파일은 해시가 `1a4493b935d8…`였고(위 「색인과 검색」의 `vector.json`), 다시 만든 색인의 파일은 `3285fc0d567b…`다. 처음 파일은 남겨 두지 않아서 두 파일을 질의 단위로 비교하지는 못했다. 결과 표의 벡터 줄은 아래처럼 바뀌었다.
+
+| 벡터 색인 | nDCG@10 | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 오른 · 내린 · 같은 질의 |
+|---|---|---|---|---|---|
+| 처음 만든 색인 | 0.6960 | +0.3559 [+0.3048, +0.4074] | 0.9746 | 0.7552 | 146 · 19 · 48 |
+| 검토 뒤에 다시 만든 색인 | 0.6931 | +0.3530 [+0.3022, +0.4047] | 0.9699 | 0.7536 | 145 · 19 · 49 |
+
+같은 임베딩과 같은 설정 파일로 만든 두 색인이다. 두 번 사이에 검토의 지적으로 `search/index.py`가 바뀌었지만, 코드를 읽으면 보내는 문서의 내용과 순서, 요청 하나의 문서 수(500)는 같다(추론). HNSW 그래프가 색인할 때마다 같게 만들어지지 않는 것으로 보았다(추론, 원인은 확인하지 못했다). 두 번 만든 것이 전부여서, 다시 만들 때마다 달라지는지도 확인하지 못했다. 결과 표에는 나중 색인의 값을 두었다. 값을 보고 고른 것이 아니라, 나중 검색만 고친 임베딩 목록 파일(걸린 시간을 지운 것)을 입력으로 적기 때문이다. 처음 검색의 목록 파일은 고치기 전의 해시(`5201b791…`, 위 「색인과 검색」)를 적고 있어서 `search/test_run.py`의 목록 파일 검사가 실패한다. 처음 검색 결과 파일은 나중 검색이 덮어써서 남아 있지도 않다. README의 벡터 줄 설명에 두 값을 적었다. `make rebuild`가 이 줄을 다시 만들 때 같은 결과를 내지 않는 문제는 이슈 #17(`make rebuild`와 1단계 실행 기록)이 맡는다. 이 값들을 보고 벡터 검색의 설정을 바꾸지 않았다(원칙 6).
+
+```
+$ make eval
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | [`eval/experiments/vector.toml`](eval/experiments/vector.toml) | 0.6931 | +0.3530 [+0.3022, +0.4047] | +0.3530 [+0.3022, +0.4047] | 0.9699 | 0.7536 |  |
+
+| 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |
+|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 145 | 19 | 49 |
+```
+
+**재검토**
+
+계획 9절 4번에 따라 검토를 반영한 뒤 표준 축 하나로 이 절을 다시 검토했다. 지적은 다섯이었다: 「서버의 동작 세 가지」가 고치기 전의 매핑 대조 규칙을 적은 것, README가 두 번 본 일을 일반 규칙과 원인처럼 적은 것, 나중 값을 둔 이유의 근거(지금 목록 파일의 해시)가 출력에 없는 것, 질의 벡터의 줄 순서를 시험 실행의 마지막 질의로만 확인한 것, 이 절 끝의 검사 출력을 가리키는 문장이 그 출력보다 먼저 있는 것. 앞의 네 가지는 위 문장과 README를 고쳤고, 아래 두 출력을 더했다. 마지막 것은 아래 「전체 검사와 타입 검사」가 채운다.
+
+```
+$ cat <임시 폴더>/check_query_order.py
+"""전체 실행의 질의 벡터 파일에서 첫 질의와 마지막 질의의 줄이 그 질의를 따로 임베딩한 벡터와 같은지 본다. 저장소에 넣지 않는다."""
+import os
+import tomllib
+
+from corpus.subset import CACHE
+from embed.vectors import CONFIG, query_input, read_vectors
+from search.run import TOPICS, read_topics
+
+os.environ["HF_HOME"] = str(CACHE / "huggingface")
+from sentence_transformers import SentenceTransformer
+
+config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+queries = read_vectors(CACHE / "embeddings" / config["output"] / "queries.f32", config["dims"])
+topics = list(read_topics(TOPICS).values())
+print("질의 벡터", len(queries), "개, 질의", len(topics), "개")
+encoder = SentenceTransformer(config["name"], revision=config["revision"], backend=config["backend"])
+encoder.max_seq_length = config["max_tokens"]
+for i in (0, len(topics) - 1):
+    alone = encoder.encode([query_input(topics[i], config["query_prefix"])])[0].tolist()
+    print(f"{i}번째 질의 코사인", round(sum(a * b for a, b in zip(alone, queries[i])), 6))
+$ PYTHONPATH=. uv run --group embed python <임시 폴더>/check_query_order.py 2>&1 | grep -v -i warn; sha256sum artifacts/embeddings/e5-small-torch.json; grep -n "e5-small-torch.json\|\"sha256\"" artifacts/runs/vector.json
+질의 벡터 213 개, 질의 213 개
+0번째 질의 코사인 1.0
+212번째 질의 코사인 1.0
+699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc  artifacts/embeddings/e5-small-torch.json
+3:  "sha256": "3285fc0d567beb22bb195f22e651c185e4b44d885fa0e8bd76b0c61eb19163db",
+13:    "artifacts/embeddings/e5-small-torch.json": "699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc"
+```
+
+지금의 벡터 검색 목록 파일은 고친 임베딩 목록 파일의 해시(`699d9b6c…`)를 입력으로 적는다. 재검토 뒤에는 문장과 README만 고쳤고 코드는 바꾸지 않았다. 고친 뒤에 재검토는 다시 하지 않았다.
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다. 검사 5(공개 평가 도구와의 대조)가 지금의 `artifacts/runs/vector.trec`에 적용된 것은 이 출력의 `eval/test_public_tool.py`다.
+
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 83 items
+
+eval/test_bootstrap.py ......                                            [  7%]
+eval/test_metrics.py .........                                           [ 18%]
+eval/test_probes.py ....x...                                             [ 27%]
+eval/test_public_tool.py .....                                           [ 33%]
+eval/test_run_file.py .......                                            [ 42%]
+eval/test_table.py .........                                             [ 53%]
+corpus/test_data_counts.py ...                                           [ 56%]
+corpus/test_subset.py .........                                          [ 67%]
+search/test_index.py ...                                                 [ 71%]
+search/test_queries_readme.py ...                                        [ 74%]
+search/test_run.py ....                                                  [ 79%]
+checks/test_log.py ..                                                    [ 81%]
+checks/test_public_text.py ..........                                    [ 93%]
+embed/test_speed.py ..                                                   [ 96%]
+embed/test_vectors.py ...                                                [100%]
+
+======================== 82 passed, 1 xfailed in 10.67s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```

@@ -1,0 +1,5 @@
+# 결과 표의 한 줄(docs/00-PLAN.md 원칙 2). multilingual-e5-small(PyTorch)의 임베딩을 OpenSearch k-NN 플러그인의 lucene 엔진으로 근사 검색한다(이슈 #13).
+# 검색 결과 파일을 만든 설정(색인 설정, 검색 질의, 부분집합, 임베딩의 목록 파일)은 그 목록 파일 artifacts/runs/vector.json에 해시와 함께 있다.
+name = "multilingual-e5-small 벡터 검색 (근사, HNSW)"
+run = "artifacts/runs/vector.trec"
+previous = "eval/experiments/baseline.toml"

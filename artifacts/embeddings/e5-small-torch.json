@@ -1,0 +1,38 @@
+{
+  "model": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "backend": "torch",
+  "dims": 384,
+  "versions": {
+    "sentence-transformers": "5.7.0",
+    "torch": "2.15.0+cpu"
+  },
+  "limit": null,
+  "outputs": {
+    "passages": {
+      "path": "embeddings/e5-small-torch/passages.f32",
+      "sha256": "59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b",
+      "count": 112601,
+      "norm": {
+        "min": 0.9999998211860657,
+        "max": 1.0000001192092896
+      },
+      "truncated": 731
+    },
+    "queries": {
+      "path": "embeddings/e5-small-torch/queries.f32",
+      "sha256": "d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d",
+      "count": 213,
+      "norm": {
+        "min": 0.9999998807907104,
+        "max": 1.0000001192092896
+      },
+      "truncated": 0
+    }
+  },
+  "inputs": {
+    "embed/model.toml": "75385990ecae45d99199d6b2721798505b633dba40a0eec1b4a718ce594a8cda",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7",
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8"
+  }
+}

@@ -1,0 +1,13 @@
+# 결과 표의 벡터 줄에 쓰는 임베딩 모델과 실행 조건(이슈 #13, docs/00-PLAN.md 4.1절 23번).
+# revision은 Hugging Face 모델 저장소의 커밋이다. 두 접두어는 모델 카드가 문단과 질의 앞에 붙이라고 한 말이다.
+
+name = "intfloat/multilingual-e5-small"
+revision = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+passage_prefix = "passage: "
+query_prefix = "query: "
+dims = 384
+max_tokens = 512     # 모델의 최대 토큰 수. 넘는 입력은 잘린다
+backend = "torch"    # 원래의 실행 방식(PyTorch). ONNX Runtime의 전후는 이슈 #14가 잰다
+batch_size = 32      # 속도를 잰 조건(embed/candidates.toml)과 같다
+threads = 12         # 이 PC의 물리 코어 수(docs/00-PLAN.md 5절)
+output = "e5-small-torch"  # 벡터는 ~/.cache/search-ranking-lab/embeddings/<output>/, 목록 파일은 artifacts/embeddings/<output>.json

@@ -1,9 +1,11 @@
 """색인 코드와 색인 설정 파일의 검사. OpenSearch 서버가 필요한 확인은 `make index`가 실행할 때 스스로 한다."""
 
 import json
+import tomllib
 from typing import Any
 
 from corpus.subset import REPO
+from embed.vectors import CONFIG
 from search.index import bulk_body
 
 
@@ -37,3 +39,17 @@ def test_nori_files_differ_from_baseline_only_in_the_analyzer() -> None:
 
     assert nori == _read_query_json("index", "baseline")
     assert _read_query_json("search", "nori") == _read_query_json("search", "baseline")
+
+
+def test_vector_files_use_the_model_dimension_and_set_only_the_engine() -> None:
+    # 이슈 #13: 샤드 · 복제본은 기준선과 같고, 차원은 모델 설정과 같다. 매개변수는 기본값을 쓰므로(원칙 6) 엔진만 적는다.
+    # 엔진을 적지 않은 색인은 faiss의 네이티브 라이브러리를 찾지 못해 서버가 멈췄다(docs/log.md의 이슈 #13 절).
+    dims = tomllib.loads(CONFIG.read_text(encoding="utf-8"))["dims"]
+    index = _read_query_json("index", "vector")
+    assert index["settings"]["index"] == {"knn": True, "number_of_shards": 1, "number_of_replicas": 0}
+    assert index["mappings"]["properties"]["vector"] == {
+        "type": "knn_vector", "dimension": dims, "method": {"name": "hnsw", "engine": "lucene"}
+    }
+    search, baseline = _read_query_json("search", "vector"), _read_query_json("search", "baseline")
+    assert (search["size"], search["sort"], search["_source"]) == (baseline["size"], baseline["sort"], baseline["_source"])
+    assert search["query"] == {"knn": {"vector": {"vector": "{{vector}}", "k": baseline["size"]}}}

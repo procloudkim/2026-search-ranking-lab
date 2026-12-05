@@ -11,6 +11,7 @@ MIRACL 한국어 dev 질의 213개와 그 정답으로 잰 값이다. 줄마다 
 |---|---|---|---|---|---|---|---|
 | BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
 | BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | [`eval/experiments/vector.toml`](eval/experiments/vector.toml) | 0.6931 | +0.3530 [+0.3022, +0.4047] | +0.3530 [+0.3022, +0.4047] | 0.9699 | 0.7536 |  |
 <!-- 결과 표 끝 -->
 
 - 검색 대상은 MIRACL 한국어 말뭉치 전체(1,486,752문단)가 아니라 부분집합이다. 사람이 판정한 문단 12,601개 전부에, 나머지 문단에서 고정된 시드로 뽑은 N = 100,000개를 더해 모두 112,601문단이다. N과 시드는 [`corpus/subset.toml`](corpus/subset.toml)에 있다.
@@ -18,6 +19,7 @@ MIRACL 한국어 dev 질의 213개와 그 정답으로 잰 값이다. 줄마다 
 - 두 차이 칸은 nDCG@10의 차이이고, 그 줄의 값에서 비교하는 줄의 값을 뺀 것이다. 「직전 줄」은 그 줄의 기법을 넣기 직전의 줄로, 실험 설정 파일의 `previous`가 가리킨다. 표에서 바로 위의 줄이 아닐 수 있다. 괄호 안은 dev 질의 213개의 질의별 차이를 질의 단위로 재표본추출(paired bootstrap)해 백분위 방법으로 낸 95% 신뢰구간이다. 재표본 수와 시드, 구간을 내는 방법은 [`eval/bootstrap.py`](eval/bootstrap.py)에 있다. 기준선 줄의 두 칸은 비어 있다.
 - 기준선은 OpenSearch 3.10.1의 BM25(매개변수는 기본값)로 제목과 본문을 합친 한 필드를 검색한다. 형태소 분석을 하지 않는 `standard` 분석기를 쓴다.
 - nori 줄은 기준선과 같은 색인 구성(샤드 1개, 제목과 본문을 합친 필드, BM25 기본값, 검색 질의)에서 분석기만 OpenSearch nori 플러그인의 `nori` 분석기로 바꾼 것이다. 분해 방식과 품사 필터 등 nori의 설정은 플러그인의 기본값이다. 두 색인의 설정 파일은 [`queries/opensearch/`](queries/opensearch/)에 있다.
+- 벡터 줄은 임베딩 모델 `intfloat/multilingual-e5-small`(PyTorch로 실행)로 문단(제목 + 줄바꿈 + 본문)과 질의를 임베딩하고, OpenSearch k-NN 플러그인 3.10.1.0의 `lucene` 엔진으로 가까운 문단 100건을 근사 검색(HNSW)한 것이다. 거리(`l2`)와 HNSW 매개변수는 플러그인의 기본값이다. 모델의 리비전과 접두어는 [`embed/model.toml`](embed/model.toml)에, 색인과 검색 질의는 [`queries/opensearch/`](queries/opensearch/)에 있다. 임베딩은 저장소 밖에 두므로, `make eval`은 저장해 둔 검색 결과 파일만 읽는다. 이 줄을 만들 때 같은 임베딩과 같은 설정 파일로 색인을 두 번 만들었는데 검색 결과가 달라졌다. 두 색인의 nDCG@10은 0.6960과 0.6931이었고, 표의 값은 나중 색인의 것이다. 원인은 확인하지 못했다.
 
 ### 질의별 변화
 
@@ -27,6 +29,7 @@ MIRACL 한국어 dev 질의 213개와 그 정답으로 잰 값이다. 줄마다 
 | 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |
 |---|---|---|---|---|
 | BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 145 | 19 | 49 |
 <!-- 질의별 변화 표 끝 -->
 
 ## 다시 돌리는 방법
@@ -36,6 +39,10 @@ make eval
 ```
 
 `make eval`은 저장소 안의 검색 결과 파일과 dev 정답(`data/miracl-ko-dev/`)에서 위의 표를 다시 만든다. OpenSearch를 띄우지 않고, 입력으로 저장소 안의 파일만 읽는다. [uv](https://docs.astral.sh/uv/)와 `make`가 필요하다.
+
+## 한계
+
+- 모델 카드에 따르면 벡터 줄의 임베딩 모델(`intfloat/multilingual-e5-small`)은 지도 학습 단계에서 MIRACL로 미세 조정되었다. 모델 카드는 정답이 있는 데이터셋은 학습 세트만 썼다고 적는다. 이 표의 평가 질의는 MIRACL 한국어 dev이므로, 벡터 줄은 평가 세트와 같은 데이터셋(MIRACL)의 학습 세트로 미세 조정한 모델의 값이다. 모델 카드는 그 학습에 쓴 MIRACL을 16개 언어라고만 적어서, 한국어가 들어갔는지는 확인하지 못했다.
 
 ## 라이선스
 
