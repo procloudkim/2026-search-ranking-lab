@@ -1,4 +1,4 @@
-.PHONY: test typecheck subset opensearch-start opensearch-status opensearch-stop index
+.PHONY: test typecheck subset opensearch-start opensearch-status opensearch-stop index search
 
 # OpenSearch 배포본과 데이터 폴더는 저장소 밖에 둔다(docs/00-PLAN.md 4.1절 14번).
 OPENSEARCH_HOME := $(HOME)/.cache/search-ranking-lab/opensearch/opensearch-3.10.1
@@ -50,3 +50,6 @@ opensearch-stop:
 
 index:
 	uv run python -m search.index queries/opensearch/index/baseline.json
+
+search:
+	uv run python -m search.run queries/opensearch/search/baseline.json

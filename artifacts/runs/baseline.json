@@ -1,0 +1,20 @@
+{
+  "output": "artifacts/runs/baseline.trec",
+  "sha256": "de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5",
+  "opensearch": {
+    "version": "3.10.1",
+    "lucene": "10.6.0"
+  },
+  "inputs": {
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8",
+    "queries/opensearch/index/baseline.json": "c236d19c84d34a8fe55a35a205650a4f8062a447745e03cabbe8c2671f569661",
+    "queries/opensearch/search/baseline.json": "b3928abb5b5b7b4bc3d848d251b2775872cd73a069ce78e35d1ab4039f38d6db",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7"
+  },
+  "queries": {
+    "searched": 213,
+    "no_results": [
+      "1202"
+    ]
+  }
+}

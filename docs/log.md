@@ -461,3 +461,274 @@ $ make typecheck
 uv run mypy eval corpus search
 Success: no issues found in 12 source files
 ```
+
+## 2026-12-05
+
+### 이슈 #5: BM25 기준선 검색과 검색 결과 파일
+
+**정한 것 (사용자, 2026-12-05)**
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 검색할 필드 | 제목과 본문을 합친 한 필드. 필드 가중치나 필드의 결합 방식처럼 새 조정값이 생기는 방법은 쓰지 않는다 |
+| 합친 필드를 만드는 방법 | 색인 설정 파일의 `copy_to` |
+| 점수가 같은 문단과 점수 칸 | 순서는 BM25 점수의 내림차순, 점수가 같으면 문단 ID의 오름차순이다. 점수 칸에는 순위로 만든 값을 적는다 |
+| 결과가 없는 질의 | 완료 조건 1번의 상자를 비우고 이유를 적는다(아래 「결과가 100건보다 적은 질의」) |
+| 검사를 둘 곳과 새 이름 | 아래 「만든 것」과 「검사가 보는 것」 |
+
+앞의 세 가지는 계획 4.1절 21 · 22번에 옮겨 적었다.
+
+**만든 것**
+
+- `queries/opensearch/index/baseline.json`: `title`과 `text`를 `copy_to`로 새 필드 `contents`(`standard` 분석기)에도 넣는다. 고친 뒤 `make index`로 색인을 다시 만들었다.
+- `queries/opensearch/search/baseline.json`: 기준선 검색 질의. `contents`를 `match`로 검색해 질의마다 100건을 받고, `sort`로 순서를 BM25 점수의 내림차순, 문단 ID의 오름차순으로 정한다.
+- `search/run.py`와 `make search`: dev 질의 213개를 `_msearch` 요청 하나로 검색해 검색 결과 파일 `artifacts/runs/baseline.trec`과 목록 파일 `artifacts/runs/baseline.json`을 쓴다.
+- `eval/run_file.py`: 검색 결과 파일을 쓰는 `format_run`과 읽는 `read_run`. 이슈 #1에서 미룬 검증(한 질의 안의 중복 문단, 판정에 없는 질의 ID)은 `read_run`이 한다.
+- 검사 세 파일(아래 「검사가 보는 것」), `queries/README.md`의 두 줄, `.gitattributes`의 한 줄(결과 파일의 해시를 목록 파일과 대조하므로 줄바꿈을 바꾸지 않는다).
+
+**검색할 필드: 공개 기준선의 정의**
+
+Anserini 저장소(`castorini/anserini`)의 원문 파일을 받아 확인했다. 확인한 시점의 `master` 커밋은 `60fd9a071d22`(2026-12-05)이다.
+
+- MIRACL 한국어의 재현 설정(`src/main/resources/reproduce/from-document-collection/configs/miracl-v1.0-ko.yaml`)은 `collection_class: MrTyDiCollection`으로 말뭉치를 읽는다. 색인 옵션은 `-storePositions -storeDocvectors -storeRaw -language ko`이고, 검색 옵션은 `-bm25 -hits 100 -language ko`다.
+- `MrTyDiCollection`(`src/main/java/io/anserini/collection/MrTyDiCollection.java`)의 `contents()`는 제목과 본문을 한 문자열로 합친다: `return fields.get("title") + "\n" + fields.get("text");`
+- 그 문자열을 색인에 넣는 곳은 `DefaultLuceneDocumentGenerator`(`src/main/java/io/anserini/index/generator/DefaultLuceneDocumentGenerator.java`)다: `document.add(new Field(Constants.CONTENTS, contents, fieldType));`. `Constants.CONTENTS`의 값은 `"contents"`다.
+- 같은 설정 파일에 적힌 수치(nDCG@10 0.4533, R@100 0.8579)는 전체 말뭉치(설정 파일의 문서 수 1,486,752)에서 `-language ko`가 정하는 분석기로 잰 값이다. 그 분석기가 무엇인지는 확인하지 않았다. 이 프로젝트의 수치와 비교할 수 없고, 겹치는 것은 필드를 만드는 방법과 질의당 100건이다.
+
+이 서버에서 합친 필드를 만드는 방법 두 가지를 비교했다. `copy_to`로 만든 필드와, 코드에서 Anserini와 같은 문자열(`title + "\n" + text`)을 만들어 넣은 필드를 각각 임시 색인에 만들었다. 두 색인 모두 부분집합 112,601문단을 넣었고, 매핑은 기준선 색인의 설정에 `contents` 필드(`standard` 분석기)를 더한 것이다. dev 질의 213개를 `contents`에서 검색해 질의마다 1,000건을 받았을 때, 213개 질의 모두에서 문단의 순서와 점수 문자열이 같았다. 이 부분집합과 이 서버(3.10.1)에서 본 결과이고, 비교한 뒤 임시 색인은 지웠다.
+
+**매핑에 없는 필드를 `match`로 검색했을 때 오류가 나지 않았다**
+
+매핑을 고치기 전의 `baseline` 색인에서 `contents`를 `match`로 검색했더니 오류 없이 0건이 나왔다. 없는 필드로 정렬했을 때는 오류가 났다(아래 「`make search`가 멈추는 경우」).
+
+```
+$ curl -s -H 'Content-Type: application/json' 'http://127.0.0.1:9200/baseline/_search?filter_path=hits.total,_shards,error' -d '{"query":{"match":{"contents":"대통령"}}}'
+{"_shards":{"total":1,"successful":1,"skipped":0,"failed":0},"hits":{"total":{"value":0,"relation":"eq"}}}
+```
+
+`make index`를 하지 않고 `make search`를 실행하면 빈 검색 결과 파일이 만들어질 수 있다. 그래서 `make search`는 검색하기 전에 서버의 매핑이 색인 설정 파일과 같은지 확인한다.
+
+**합친 필드에는 토큰이 없는 문단이 없다**
+
+이슈 #4의 기록에서 `_explain`의 N이 112,588이었던 것은 `text` 필드의 값이다. 다시 만든 색인의 `contents` 필드에서 같은 질의(「대통령」)의 1위 문단에 `_explain`을 실행하면 N이 112,601로 색인의 문서 수와 같다. 그러므로 본문에서 토큰이 나오지 않던 문단 13개도 이 필드에서는 토큰을 가진다. k1은 1.2, b는 0.75 그대로이고 avgdl은 43.697044다.
+
+**점수가 같은 문단**
+
+OpenSearch가 돌려주는 점수는 32비트 실수다. OpenSearch 3.10.1 태그(커밋 `8f41a7a09efd`)의 `server/src/main/java/org/opensearch/search/SearchHit.java`에 `private float score = DEFAULT_SCORE;`가 있다. 동점은 이 점수가 32비트 실수로 같은 것으로 셌다. 응답의 점수 문자열 가운데, 서로 다른 문자열이 32비트 실수로 바꾸었을 때 같아지는 경우는 없었다.
+
+다시 만든 `baseline` 색인에서 dev 질의 213개를 질의마다 1,000건씩 받아 셌다. 정렬은 검색 질의 파일과 같다. 지표를 바꾸는 동점은 두 가지로 나누어 셌다. 아래 수는 이 부분집합과 이 색인, dev 질의에서 잰 것이다.
+
+| 센 것 | 질의 수 |
+|---|---|
+| 상위 100건 안에 동점 묶음이 있는 질의 | 206 (묶음 3,514개) |
+| ① 10위 안에 걸친 묶음에 관련 문단과 그 밖의 문단(비관련 판정, 판정 없음)이 섞인 질의 | 3 (573, 1010, 1491. 묶음 3개) |
+| 100위와 101위가 같은 묶음에 있는 질의 | 98 |
+| ② 그 묶음에 관련 문단이 있는 질의 | 0 |
+
+100위와 101위에 걸친 묶음 가운데, 받은 1,000건의 끝까지 이어진 것은 없었다.
+
+점수 칸을 적는 방법마다 검사 5의 결과를 재었다. 임시 색인(`copy_to`, 지금의 매핑과 같다)에서 질의마다 100건을 받아, 파일을 거치지 않고 두 지표 코드에 넣었다. 표의 값은 차이가 1e-12를 넘는 질의의 수다.
+
+| 점수 칸 | nDCG@10 | Recall@100 | MRR@10 |
+|---|---|---|---|
+| 순위로 만든 값 (고른 것) | 0 | 0 | 0 |
+| Anserini 방식: BM25 점수를 1e-4로 반올림하고 동점마다 1e-6씩 뺀다 | 0 | 0 | 0 |
+| BM25 점수 그대로, 동점은 문단 ID의 오름차순 | 3 | 0 | 0 |
+| BM25 점수 그대로, 동점은 문단 ID의 내림차순 | 0 | 0 | 1 |
+
+- 오름차순에서 nDCG@10이 다른 질의 세 개는 위 ①의 질의와 같고, 내림차순에서 MRR@10이 다른 질의는 573이다. BM25 점수를 그대로 적으면 두 순서 모두에서 검사 5가 맞지 않았다.
+- 두 번째 줄은 Anserini의 `ScoreTiesAdjusterReranker`(`src/main/java/io/anserini/rerank/lib/ScoreTiesAdjusterReranker.java`, 위와 같은 커밋)를 옮긴 것이다. 원문의 주석은 목적을 "we want to perturb the scores in a small way such that the scores give us the exact sort order we want, independent of how any external evaluation tool (e.g., trec_eval) breaks ties."라고 적는다. 이 방식은 점수를 반올림하므로, 사용자는 첫 줄을 골랐다.
+
+**결과가 100건보다 적은 질의**
+
+검색 결과 파일에는 질의 212개, 19,874줄이 있다. 190개 질의가 100건이고, 22개 질의가 1 ~ 99건(합계 874줄)이며, 질의 1202 「ATP란?」은 결과가 없다. 100건보다 적은 질의는 모두 23개다.
+
+- 결과가 잘린 것이 아니다. 23개 질의 모두에서 일치하는 문단의 수(응답의 `hits.total`, 관계 `eq`)가 받은 건수와 같았다. 질의의 토큰과 일치하는 문단이 100개보다 적은 것이다.
+- 예: 질의 「마리화나는 식물인가?」는 `standard` 분석기로 「마리화나는」「식물인가」가 되었고, 이 두 토큰을 가진 문단은 `contents`에서 각각 2개와 0개였다. 이 질의의 결과는 2건이다. 기준선의 분석기는 조사를 떼지 않으므로(이슈 #4의 기록) 어절이 글자까지 같아야 맞는다. 조사가 없는 「마리화나」는 7개, 「식물」은 116개 문단에 있다. 나머지 질의에서 일치하는 문단이 적은 이유를 하나하나 확인하지는 않았다.
+- 질의 1202: `standard` 분석기가 「ATP란?」을 「atp란」 한 토큰으로 남겼고, 이 토큰을 가진 문단은 0개다(「atp」는 36개 문단에 있다). TREC 형식에는 결과가 없는 질의를 적을 줄이 없으므로 이 질의는 결과 파일에 없고, 목록 파일의 `no_results`에 적었다. 직접 만든 지표 코드와 ir_measures는 모두 이 질의를 0으로 센다(이슈 #2의 기록). 그래서 완료 조건 1번의 「dev 질의 213개가 모두 있고」는 충족하지 못했고, 사용자가 정한 대로 상자를 비워 둔다.
+
+**실행한 명령과 출력**
+
+```
+$ make index
+uv run python -m search.index queries/opensearch/index/baseline.json
+색인 baseline: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 5.9초
+$ curl -s http://127.0.0.1:9200/baseline/_mapping | jq -c '.baseline.mappings'
+{"dynamic":"strict","properties":{"contents":{"type":"text","analyzer":"standard"},"docid":{"type":"keyword"},"text":{"type":"text","copy_to":["contents"],"analyzer":"standard"},"title":{"type":"text","copy_to":["contents"],"analyzer":"standard"}}}
+$ time make search
+uv run python -m search.run queries/opensearch/search/baseline.json
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 0.2초
+
+real	0m1.067s
+```
+
+목록 파일의 내용은 다음과 같다.
+
+```
+{
+  "output": "artifacts/runs/baseline.trec",
+  "sha256": "de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5",
+  "opensearch": {
+    "version": "3.10.1",
+    "lucene": "10.6.0"
+  },
+  "inputs": {
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8",
+    "queries/opensearch/index/baseline.json": "c236d19c84d34a8fe55a35a205650a4f8062a447745e03cabbe8c2671f569661",
+    "queries/opensearch/search/baseline.json": "b3928abb5b5b7b4bc3d848d251b2775872cd73a069ce78e35d1ab4039f38d6db",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7"
+  },
+  "queries": {
+    "searched": 213,
+    "no_results": [
+      "1202"
+    ]
+  }
+}
+```
+
+색인 자체의 해시는 적을 수 없어서, 색인을 만든 부분집합은 부분집합의 목록 파일(`artifacts/subset.json`)의 해시로 가리킨다.
+
+같은 색인에서 한 번 더 검색했을 때, 그리고 `make index`로 색인을 새로 만든 뒤에 검색했을 때 모두 결과 파일의 해시와 목록 파일이 첫 실행과 같았다. 색인을 새로 만들자 색인의 uuid가 바뀌었다.
+
+```
+$ cp artifacts/runs/baseline.trec <임시 폴더>/run1.trec
+$ cp artifacts/runs/baseline.json <임시 폴더>/run1.json
+$ make search > /dev/null
+$ sha256sum <임시 폴더>/run1.trec artifacts/runs/baseline.trec
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  <임시 폴더>/run1.trec
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  artifacts/runs/baseline.trec
+$ diff <임시 폴더>/run1.json artifacts/runs/baseline.json
+$ curl -s http://127.0.0.1:9200/baseline/_settings | jq -r '.baseline.settings.index.uuid'
+2NQXnjOhQQq7q2IC3l8QVw
+$ make index
+uv run python -m search.index queries/opensearch/index/baseline.json
+색인 baseline: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 8.7초
+$ curl -s http://127.0.0.1:9200/baseline/_settings | jq -r '.baseline.settings.index.uuid'
+o7mQ-CrVRLex1k06rTZ4wQ
+$ make search
+uv run python -m search.run queries/opensearch/search/baseline.json
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 0.1초
+$ diff <임시 폴더>/run1.json artifacts/runs/baseline.json
+```
+
+두 `diff`는 아무것도 내지 않았다. 코드 검토를 반영한 뒤에도 `make index`와 `make search`를 다시 실행했고, 목록 파일이 첫 실행과 같았다. ir_measures의 명령줄도 이 파일을 그대로 읽었다. 아래 값은 임시 N(100,000)의 부분집합에서 잰 것이고, 결과 표의 줄은 이슈 #6에서 만든다.
+
+```
+$ uv run ir_measures data/miracl-ko-dev/qrels.miracl-v1.0-ko-dev.tsv artifacts/runs/baseline.trec nDCG@10 R@100 RR@10
+nDCG@10	0.3401
+R@100	0.6099
+RR@10	0.3871
+```
+
+**`make search`가 멈추는 경우**
+
+서버가 필요한 확인이어서 `make test`에는 넣지 않았다. 실제로 만들어 본 경우는 다음과 같다. 모두 결과 파일을 쓰기 전에 멈추었고, 뒤에 잰 결과 파일의 해시는 그대로였다.
+
+| 경우 | 만든 방법 | 결과 |
+|---|---|---|
+| 매핑이 설정 파일과 다르다 | 색인 설정 파일에서 `contents`의 분석기를 잠시 `whitespace`로 바꾸었다 | 「색인 baseline의 매핑이 baseline.json과 다르다. make index로 다시 만든다.」로 멈추었다(종료 코드 1). 설정 파일은 되돌렸다 |
+| 색인이 없다 | 이름이 `nope.json`인 검색 질의 파일로 실행했다 | `GET /nope/_mapping: HTTP 404`와 `index_not_found_exception`으로 멈추었다(종료 코드 1) |
+| 질의 하나의 검색이 실패한다 | 없는 필드로 정렬하는 검색 질의 파일로 실행했다 | 「질의 2의 검색이 실패했다」와 `No mapping found for [nope] in order to sort on`으로 멈추었다(종료 코드 1) |
+| 검색 질의 파일에 `{{query}}`가 없다 | `{{query}}`가 없는 검색 질의 파일로 실행했다 | 「baseline.json에 "{{query}}"가 한 번 있어야 한다.」로 멈추었다(종료 코드 1) |
+| 서버가 응답하지 않는다 | 서버를 내린 채 실행했다 | 「OpenSearch가 응답하지 않는다(http://127.0.0.1:9200). make opensearch-start로 띄운다.」로 멈추었다(`make`의 종료 코드 2) |
+| 색인이 60초 안에 green이 되지 않는다 | `make search`가 보내는 것과 같은 요청을 없는 색인에 1초 제한으로 `request`를 거쳐 보냈다 | 서버가 HTTP 408로 답했고 `request`가 멈추었다(종료 코드 1). red인 색인에서 `make search`를 실행해 보지는 않았다 |
+| 색인의 문서 수가 부분집합의 문단 수와 다르다 | 만들어 보지 않았다 | 확인하지 못했다 |
+| 응답에 시간 초과나 실패한 샤드가 있다 | 만들어 보지 않았다 | 확인하지 못했다 |
+
+**검사가 보는 것**
+
+- `eval/test_run_file.py`(7개): `format_run`이 쓰는 줄의 모양 1개, `read_run`이 올바른 파일을 순위 순서로 읽는 것 1개, `read_run`이 거부하는 파일 5가지(한 질의 안의 중복 문단, 판정에 없는 질의 ID, 순위 칸이 줄 순서와 다름, 같은 점수, 늘어나는 점수)다. 검사마다 구현하기 전에 실패하는 것을 보았다(아래 출력). 칸이 여섯 개가 아닌 줄은 Python의 언패킹 오류로 멈추고, 둘째 칸(`Q0`)과 태그는 보지 않는다.
+- `eval/test_public_tool.py`에 더한 검사 1개(검사 5): 저장소의 결과 파일을 `read_run`으로 읽어 `evaluate`에 넣은 값과, ir_measures가 판정 파일과 결과 파일을 직접 읽어 계산한 값을 질의별 값과 평균으로 대조한다. 허용 오차는 기존 검사와 같은 1e-12다. 결과 파일이 없을 때 `FileNotFoundError`로 실패했고 `make search` 뒤에 통과했다. 이 검사는 검색을 다시 실행하지 않는다.
+- `search/test_run.py`(1개): 목록 파일의 해시가 결과 파일과 입력 파일 네 개의 실제 해시와 같은지, 입력 파일 목록이 그 네 개인지, 검색한 질의 수와 결과가 없는 질의가 dev 질의 파일과 결과 파일에서 따로 센 값과 같은지 본다. 목록 파일이 없을 때 실패했다. 검색 질의 파일의 `size`를 잠시 99로 바꾸었을 때 이 검사가 그 파일의 해시에서 실패했고, 되돌린 뒤 통과했다. 입력 파일을 고치고 `make search`를 다시 실행하지 않은 경우를 이 검사가 잡는다.
+- `search/test_queries_readme.py`(검사 6): 새 검색 질의 파일을 `queries/README.md`에 적은 뒤 실행했고 통과했다.
+
+구현하기 전에 본 실패의 출력이다. 각 줄 앞의 괄호는 그때 없던 것이다.
+
+```
+(eval/run_file.py)          $ uv run pytest eval/test_run_file.py -q
+                            ERROR eval/test_run_file.py
+(read_run)                  $ uv run pytest eval/test_run_file.py -q
+                            E   ImportError: cannot import name 'read_run' from 'eval.run_file'
+(중복 문단 거부)            E       Failed: DID NOT RAISE ValueError
+                            1 failed, 2 passed
+(판정에 없는 질의 거부)     E       Failed: DID NOT RAISE ValueError
+                            1 failed, 3 passed
+(순위 칸 확인)              E       Failed: DID NOT RAISE ValueError
+                            1 failed, 4 passed
+(점수 확인)                 E       Failed: DID NOT RAISE ValueError
+                            E       Failed: DID NOT RAISE ValueError
+                            2 failed, 5 passed
+(검색 결과 파일)            $ uv run pytest eval/test_public_tool.py -q
+                            E   FileNotFoundError: [Errno 2] No such file or directory: '<저장소>/artifacts/runs/baseline.trec'
+                            1 failed, 1 passed
+(목록 파일)                 $ uv run pytest search/test_run.py -q
+                            E   FileNotFoundError: [Errno 2] No such file or directory: '<저장소>/artifacts/runs/baseline.json'
+                            1 failed
+```
+
+검색 질의 파일의 `size`를 잠시 99로 바꾸었을 때 목록 파일 검사가 낸 출력이다.
+
+```
+E           AssertionError: queries/opensearch/search/baseline.json
+E           assert '8c3e47866538...e3c53a6f0e50b' == 'b3928abb5b5b...ab4039f38d6db'
+```
+
+서버를 내린 상태에서 실행한 전체 검사와 타입 검사의 출력이다.
+
+```
+$ make opensearch-stop
+내렸다
+$ make test
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search
+collected 35 items
+
+eval/test_metrics.py .........                                           [ 25%]
+eval/test_public_tool.py ..                                              [ 31%]
+eval/test_run_file.py .......                                            [ 51%]
+corpus/test_data_counts.py ...                                           [ 60%]
+corpus/test_subset.py .........                                          [ 85%]
+search/test_index.py .                                                   [ 88%]
+search/test_queries_readme.py ...                                        [ 97%]
+search/test_run.py .                                                     [100%]
+
+============================== 35 passed in 2.07s ==============================
+$ make typecheck
+uv run mypy eval corpus search
+Success: no issues found in 16 source files
+```
+
+**막힌 곳과 기록해 둘 것**
+
+- `make opensearch-start` 직후의 `make opensearch-status`에서 `baseline` 색인의 상태가 red였고, 바로 뒤에 green을 기다리는 요청을 보냈을 때는 green이었다. `make opensearch-start`는 서버가 HTTP로 응답하면 끝나므로 색인이 아직 준비되지 않았을 수 있다. 그래서 `make search`는 색인이 green이 될 때까지 기다린다.
+
+```
+$ make opensearch-start
+떴다: http://127.0.0.1:9200
+$ make opensearch-status
+{
+  "status" : "red",
+  "number_of_nodes" : 1,
+  "unassigned_shards" : 0
+}
+health status index    pri rep docs.count store.size
+red    open   baseline   1   0     112601     63.5mb
+$ curl -s 'http://127.0.0.1:9200/_cluster/health?wait_for_status=green&timeout=30s&filter_path=status,timed_out,unassigned_shards,initializing_shards'
+{"status":"green","timed_out":false,"initializing_shards":0,"unassigned_shards":0}
+```
+
+- `make search`가 확인하는 것은 색인의 매핑과 문서 수뿐이다. 부분집합의 문단이 바뀌었는데 문서 수가 같거나, 매핑 밖의 설정이 바뀐 뒤 `make index`를 하지 않고 `make search`를 실행하면 알아차리지 못한다. 그때 목록 파일에는 색인을 만들 때 쓰지 않은 입력의 해시가 적힌다.
+- ir_measures 0.4.3의 `read_trec_qrels`와 `read_trec_run`에는 타입 표기가 없어서 `make typecheck`(mypy strict)가 `no-untyped-call`을 냈다. 검사 5의 두 줄에 무시 표시를 달았다.
+- 동점을 세고 점수 칸의 방법을 비교한 스크립트와 두 임시 색인은 저장소 밖에서 손으로 실행한 것이고, 저장소의 명령으로 남기지 않았다.
+
+**코드 검토에서 고친 것**
+
+- 처음에는 green을 기다린 응답의 상태가 green이 아니면 멈추는 분기를 두었다. 기다리는 시간이 다 되면 서버가 HTTP 408로 답해 `request`가 먼저 멈추므로 그 분기에는 도달하지 않는다. 분기를 지우고 주석에 이유를 적었다.
+- 다른 모듈에서 가져다 쓰는 `search/index.py`의 `_request`를 `request`로 이름을 바꾸었다.
+- 검사 5의 두 검사가 같은 대조 코드를 쓰도록 도움 함수 하나로 묶었다.
+- 이 절에 출력 없이 문장으로만 적었던 것(걸린 시간, 색인의 uuid, red에서 green, 구현 전의 실패)의 출력을 넣고, 100건보다 적은 질의 23개 모두에서 결과가 잘리지 않았음을 확인해 적었다. 계획 4.1절 21 · 22번의 문장을 잰 범위에 맞게 좁혔다.

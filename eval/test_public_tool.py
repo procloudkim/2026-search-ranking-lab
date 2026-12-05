@@ -2,13 +2,19 @@
 
 기대값은 공개 평가 도구가 계산한 값이다. 같은 판정과 같은 검색 결과를 양쪽에 넣는다.
 도구는 순위를 점수로 정하므로, 순위가 높을수록 큰 점수를 주고 같은 점수는 만들지 않는다.
+작은 예제 하나와, 저장소에 둔 기준선의 검색 결과 파일을 대조한다.
 """
+
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 import ir_measures
 import pytest
 from ir_measures import RR, R, nDCG
 
+from corpus.subset import REPO, read_qrels
 from eval.metrics import evaluate
+from eval.run_file import read_run
 
 # 이 예제에서 잰 차이는 질의별 값이 0, 평균이 2.8e-17이다(docs/log.md의 2026-12-04 기록).
 # 그보다 넉넉하게 두었다.
@@ -37,23 +43,45 @@ RUN = {
 }
 
 
+def _assert_matches_tool(
+    qrels: Mapping[str, Mapping[str, int]],
+    run: Mapping[str, Sequence[str]],
+    tool_qrels: Any,
+    tool_run: Any,
+) -> None:
+    """직접 만든 코드에 qrels와 run을, 도구에 tool_qrels와 tool_run을 넣어 질의별 값과 평균을 대조한다."""
+    measures = list(TOOL_MEASURES.values())
+    tool_per_query = {
+        (metric.query_id, metric.measure): metric.value
+        for metric in ir_measures.iter_calc(measures, tool_qrels, tool_run)
+    }
+    tool_mean = ir_measures.calc_aggregate(measures, tool_qrels, tool_run)
+
+    per_query, mean = evaluate(qrels, run)
+
+    for name, measure in TOOL_MEASURES.items():
+        for query in qrels:
+            assert per_query[query][name] == pytest.approx(
+                tool_per_query[query, measure], abs=TOLERANCE
+            ), f"{query}: {name}"
+        assert mean[name] == pytest.approx(tool_mean[measure], abs=TOLERANCE), f"평균: {name}"
+
+
 def test_evaluate_matches_public_tool() -> None:
     scored_run = {
         query: {passage: float(len(ranking) - rank) for rank, passage in enumerate(ranking)}
         for query, ranking in RUN.items()
     }
-    measures = list(TOOL_MEASURES.values())
-    tool_per_query = {
-        (metric.query_id, metric.measure): metric.value
-        for metric in ir_measures.iter_calc(measures, QRELS, scored_run)
-    }
-    tool_mean = ir_measures.calc_aggregate(measures, QRELS, scored_run)
+    _assert_matches_tool(QRELS, RUN, QRELS, scored_run)
 
-    per_query, mean = evaluate(QRELS, RUN)
 
-    for name, measure in TOOL_MEASURES.items():
-        for query in QRELS:
-            assert per_query[query][name] == pytest.approx(
-                tool_per_query[query, measure], abs=TOLERANCE
-            ), f"{query}: {name}"
-        assert mean[name] == pytest.approx(tool_mean[measure], abs=TOLERANCE), f"평균: {name}"
+def test_baseline_run_file_matches_public_tool() -> None:
+    qrels_path = REPO / "data" / "miracl-ko-dev" / "qrels.miracl-v1.0-ko-dev.tsv"
+    run_path = REPO / "artifacts" / "runs" / "baseline.trec"
+    # 도구는 판정 파일과 검색 결과 파일을 직접 읽는다. 직접 만든 코드의 읽기 함수를 거치지 않는다.
+    # 두 읽기 함수에는 ir_measures 0.4.3이 타입 표기를 달지 않았다
+    tool_qrels = list(ir_measures.read_trec_qrels(str(qrels_path)))  # type: ignore[no-untyped-call]
+    tool_run = list(ir_measures.read_trec_run(str(run_path)))  # type: ignore[no-untyped-call]
+
+    qrels = read_qrels(qrels_path)
+    _assert_matches_tool(qrels, read_run(run_path, qrels.keys()), tool_qrels, tool_run)

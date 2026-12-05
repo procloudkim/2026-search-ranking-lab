@@ -29,12 +29,12 @@ def bulk_body(lines: Iterable[bytes]) -> bytes:
     return b"".join(parts)
 
 
-def _request(method: str, path: str, body: bytes | None = None) -> Any:
-    request = urllib.request.Request(
+def request(method: str, path: str, body: bytes | None = None) -> Any:
+    http_request = urllib.request.Request(
         URL + path, data=body, method=method, headers={"Content-Type": "application/x-ndjson"}
     )
     try:
-        with urllib.request.urlopen(request) as response:
+        with urllib.request.urlopen(http_request) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise SystemExit(f"{method} {path}: HTTP {error.code} {error.read().decode()}") from error
@@ -51,22 +51,22 @@ def main(settings_path: Path) -> None:
     index = settings_path.stem
     settings = settings_path.read_bytes()
     started = time.perf_counter()
-    _request("DELETE", f"/{index}?ignore_unavailable=true")
-    _request("PUT", f"/{index}", settings)
+    request("DELETE", f"/{index}?ignore_unavailable=true")
+    request("PUT", f"/{index}", settings)
     with subset_path.open("rb") as lines:
         for batch in itertools.batched(lines, BULK_SIZE):
-            response = _request("POST", f"/{index}/_bulk", bulk_body(batch))
+            response = request("POST", f"/{index}/_bulk", bulk_body(batch))
             if response["errors"]:  # 요청이 200이어도 문서별 오류가 있을 수 있다
                 failed = [item["index"] for item in response["items"] if "error" in item["index"]]
                 raise SystemExit(f"색인하지 못한 문서가 있다: {failed[0]}")
-    _request("POST", f"/{index}/_refresh")
+    request("POST", f"/{index}/_refresh")
     seconds = time.perf_counter() - started
 
-    count = _request("GET", f"/{index}/_count")["count"]
+    count = request("GET", f"/{index}/_count")["count"]
     if count != manifest["passages"]["subset"]:
         raise SystemExit(f"색인의 문서 수({count})가 부분집합의 문단 수와 다르다.")
     wanted = json.loads(settings)["settings"]["index"]
-    actual = _request("GET", f"/{index}/_settings")[index]["settings"]["index"]
+    actual = request("GET", f"/{index}/_settings")[index]["settings"]["index"]
     for name in ("number_of_shards", "number_of_replicas"):
         if int(actual[name]) != wanted[name]:
             raise SystemExit(f"{name}이 설정 파일({wanted[name]})과 다르다: {actual[name]}")

@@ -9,8 +9,9 @@
     "dynamic": "strict",
     "properties": {
       "docid": { "type": "keyword" },
-      "title": { "type": "text", "analyzer": "standard" },
-      "text": { "type": "text", "analyzer": "standard" }
+      "title": { "type": "text", "analyzer": "standard", "copy_to": ["contents"] },
+      "text": { "type": "text", "analyzer": "standard", "copy_to": ["contents"] },
+      "contents": { "type": "text", "analyzer": "standard" }
     }
   }
 }

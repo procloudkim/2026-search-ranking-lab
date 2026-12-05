@@ -1,6 +1,6 @@
 ---
 created: 2026-12-03
-updated: 2026-12-04
+updated: 2026-12-05
 status: 계획 확정 (기획 인터뷰 완료, 구현 미착수)
 ---
 
@@ -80,6 +80,8 @@ status: 계획 확정 (기획 인터뷰 완료, 구현 미착수)
 | 18 | 가상 환경의 위치 | 이슈 #9 전에 `~/.cache/search-ranking-lab/` 아래로 옮긴다. 개인 경로는 커밋되는 파일에 넣지 않고, 옮긴 뒤 `make test` 통과와 설치 시간을 `docs/log.md`에 적는다 | 프로젝트 폴더가 Windows 드라이브에 있어서 `uv`가 파일을 복사했고, 패키지 11개를 설치하는 데 36.62초가 걸렸다(`docs/log.md`의 2026-12-03 기록). 1단계에서 임베딩 모델의 실행 환경이 추가된다 |
 | 19 | 지표를 대조할 공개 평가 도구 | ir_measures 0.4.3. nDCG@10과 Recall@100은 이 도구가 pytrec_eval-terrier 0.5.11(trec_eval의 Python 바인딩)을 불러서 계산하고, MRR@10은 이 도구에 들어 있는 `msmarco` 계산기가 계산한다 | 2026-12-04에 4.3절의 방법대로 설치를 확인해서 정했다(이슈 #2). 후보 네 개가 모두 이 PC에 설치되었고, 그 가운데 pytrec_eval 0.5는 import에 실패했다. 나머지 가운데 세 지표를 순위 제한과 함께 바로 계산하고, 검색 결과가 없는 질의를 0으로 채워 평균을 내며, 설치되는 패키지가 적은 것을 골랐다. 대가: 점수가 같은 문단의 순서를 nDCG · Recall 쪽과 MRR 쪽이 다르게 정한다(`docs/log.md`의 2026-12-04 기록) |
 | 20 | 기준선 색인의 분석기 | `standard`. 형태소 분석을 하지 않는 분석기다. dev 질의 「룩셈부르크의 수도는 어디인가?」는 「룩셈부르크의 / 수도는 / 어디인가」로 나뉘었다 | 2026-12-04에 사용자가 정했다(이슈 #4). OpenSearch의 문서가 기본 분석기라고 적은 분석기다. `whitespace` 분석기는 문장 부호가 토큰에 붙어 남았다(`docs/log.md`의 이슈 #4 기록) |
+| 21 | 기준선의 검색 필드 | 제목과 본문을 합친 한 필드(`contents`)를 검색한다. 색인 설정 파일에서 `title`과 `text`를 `copy_to`로 `contents`에 넣는다. 필드 가중치나 필드의 결합 방식처럼 새 조정값이 생기는 방법은 쓰지 않는다(원칙 6) | 2026-12-05에 사용자가 정했다(이슈 #5). 공개 MIRACL 한국어 BM25 기준선을 재현하는 Anserini의 설정이 제목과 본문을 한 필드로 만들어 색인한다(`docs/log.md`의 이슈 #5 기록). 이 서버에서 `copy_to`와 코드에서 직접 합친 필드(`title + "\n" + text`)의 검색 결과와 점수가 같았다. 대가: 닫힌 이슈 #4의 매핑 파일을 고치고 색인을 다시 만들었다. Anserini의 수치는 전체 말뭉치에서 `-language ko` 옵션으로 잰 값이어서 이 프로젝트의 수치와 비교할 수 없다 |
+| 22 | 검색 결과 파일의 형식과 점수가 같은 문단의 순서 | TREC 형식(질의 ID, Q0, 문단 ID, 순위, 점수, 태그)이고 질의마다 100건을 받는다. 순서는 OpenSearch에서 BM25 점수의 내림차순으로, 점수가 같으면 문단 ID의 오름차순으로 정한다(검색 질의 파일의 `sort`). 점수 칸에는 BM25 점수 대신 순위로 만든 값(그 질의의 결과 수 - 순위 + 1)을 적는다 | 2026-12-05에 사용자가 정했다(이슈 #5). 공개 평가 도구가 점수가 같은 문단의 순서를 지표마다 다르게 정해서(19번), 기준선의 BM25 점수를 그대로 적으면, 점수가 같은 문단을 문단 ID의 오름차순으로 적어도 내림차순으로 적어도 검사 5가 맞지 않았다(임시 색인에서 잰 값, `docs/log.md`의 이슈 #5 기록). 대가: 검색 결과 파일에 BM25 점수가 남지 않는다 |
 
 `queries/`의 구조는 다음과 같다. 해당하는 질의문이 생기지 않은 폴더는 만들지 않는다.
 
@@ -169,12 +171,12 @@ MIRACL 한국어:
 ## 6. 산출물
 
 - `README.md`: 풀려는 문제 → 구조 그림 → 결과 표(기법과 기술별 전후) → 실패 사례(지표가 낮은 질의와 그 원인) → 다시 돌리는 방법 → 한계.
-- `eval/`: 지표 코드와 검사, 실험 설정 파일, 결과 표를 만드는 스크립트.
+- `eval/`: 지표 코드와 검사, 검색 결과 파일을 쓰고 읽는 코드(`eval/run_file.py`), 실험 설정 파일, 결과 표를 만드는 스크립트.
 - `queries/`: 모든 질의문과 그 색인 문서(4.1절 8번).
-- `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만든다.
+- `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다.
 - `corpus/`: 말뭉치 부분집합을 만드는 코드와 검사, 부분집합의 설정 파일(`corpus/subset.toml`: N과 시드). `make subset`으로 실행한다.
 - `data/miracl-ko-dev/`: 저장소 안에 두는 dev 질의와 정답 파일, MIRACL의 출처와 라이선스 표기(4.1절 15 · 17번).
-- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다.
+- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다. 기준선의 검색 결과 파일은 `artifacts/runs/baseline.trec`이고, 그 목록 파일은 `artifacts/runs/baseline.json`이다.
 - `docs/log.md`: 날짜별로 막힌 곳과 푼 방법, 안 오른 실험, 단계마다 `make rebuild`를 실행한 기록(명령, 걸린 시간, 산출물 해시).
 - 저장해 둔 산출물(4.1절 12번)의 목록 파일: 산출물마다 입력 해시, 모델 이름과 버전, 시드를 적는다. 저장소 안에 두고, 저장소 밖에 두는 임베딩은 해시만 적는다(4.1절 15번).
 - `docs/explain.md`: 단계별 설명(원칙 7). 사용자가 직접 쓴다.
