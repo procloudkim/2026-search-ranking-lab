@@ -2583,7 +2583,7 @@ $ curl -s -H 'Content-Type: application/json' 'http://127.0.0.1:9200/nori/_searc
 
 **결과 표**
 
-OpenSearch를 내린 상태에서 `make eval`을 두 번 실행했다. 두 번 모두 README의 해시가 같았다. nori 줄의 직전 줄이 기준선이어서 두 차이 칸의 값이 같다. 이 부분집합과 dev 질의 213개에서 nDCG@10이 0.3401에서 0.5801로 0.2400 올랐고, 95% 구간은 [+0.1950, +0.2863]이다. Recall@100은 0.6099에서 0.9546, MRR@10은 0.3871에서 0.5759가 되었다. 질의마다 무엇이 바뀌었는지는 분석하지 않았다.
+OpenSearch를 내린 상태에서 `make eval`을 두 번 실행했다. 두 번 모두 README의 해시가 같았다. nori 줄의 직전 줄이 기준선이어서 두 차이 칸의 값이 같다. 이 부분집합과 dev 질의 213개에서 nDCG@10이 0.3401에서 0.5801로 0.2400 올랐고, 95% 구간은 [+0.1950, +0.2863]이다. Recall@100은 0.6099에서 0.9546, MRR@10은 0.3871에서 0.5759가 되었다. 질의마다 무엇이 바뀌었는지는 이슈를 닫은 뒤 아래 「질의별 변화」에 더했다.
 
 ```
 $ make opensearch-stop
@@ -2729,9 +2729,123 @@ b91a81652fef17be689f0d487faf92a86eea3867370fb44d66573dcba549b7a7  README.md
 
 - `make rebuild`는 실행하지 않았고 nori를 넣지도 않았다(이슈 #17). 위의 `rebuild` 수정은 `make -n`으로 명령만 보았다. 원본에서 nori 결과 파일을 다시 만든 기록은 위의 「색인을 새로 만든 뒤 검색」 한 번이고, 부분집합은 다시 만들지 않았다.
 - 색인 자체의 해시는 적을 수 없어서, 기준선과 같이 부분집합 목록 파일의 해시로 색인의 입력을 가리킨다.
-- nori가 어느 질의에서 지표를 올리거나 내렸는지는 분석하지 않았다. 지표가 내려간 질의가 있는지도 세지 않았다.
+- 질의별 변화는 이슈를 닫은 뒤 아래 「질의별 변화」에 더했다. 내린 질의 24개 가운데 원인을 본 것은 네 개다. README의 「실패 사례」 절(계획 6절)은 쓰지 않았고, 맡은 이슈가 아직 없다(아래 「회고: 이슈 #12 세션」).
 - `make search`가 멈추는 경우(이슈 #5 기록의 표)는 nori 색인으로 다시 만들어 보지 않았다. 코드는 바뀌지 않았다.
 - 이름만 적은 분석기를 OpenSearch가 빈 설정으로 만드는지는 원문에서 따라가지 않았다. 위의 비교는 dev 질의 213개에서 토큰과 위치가 같다는 것까지다. 문단 쪽 분석은 비교하지 않았다.
+
+**질의별 변화 (이슈를 닫은 뒤 더함)**
+
+이슈를 닫은 뒤 사용자가 질의별 분석을 하지 않은 이유를 물었다. 완료 조건에 없어서 범위 밖으로 판단했던 것이다. 진행할지 물었고, 사용자의 답(「ok」)을 진행하라는 뜻으로 읽고 진행했다(2026-12-05). 수치를 보고하는 것이므로 이 분석을 보고 nori의 설정 파일이나 검색 질의를 바꾸지 않았다(원칙 6).
+
+질의별 nDCG@10은 결과 표와 같은 경로(`read_run`, `evaluate`)로 냈다. 「같음」은 두 값이 실수로 같은 것이고 반올림하지 않았다. 213개 가운데 오른 질의가 126개, 내린 질의가 24개, 같은 질의가 63개다. 같은 질의 63개 가운데 25개는 두 줄 모두 0이고, 37개는 두 줄 모두 1이며, 나머지 하나는 0과 1이 아닌 같은 값이다. 차이 213개의 평균(0.239961)은 결과 표의 nori 줄의 차이(+0.2400)와 맞는다. 아래 스크립트는 저장소 밖에 두었고, 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/per_query.py
+"""기준선과 nori의 질의별 nDCG@10을 결과 표와 같은 경로(read_run, evaluate)로 내어 비교한다. 저장소에 넣지 않는다."""
+from math import fsum
+
+from corpus.subset import REPO, read_qrels
+from eval.metrics import evaluate
+from eval.run_file import read_run
+from eval.table import QRELS
+
+qrels = read_qrels(QRELS)
+scores = {}
+for name in ("baseline", "nori"):
+    per_query, _ = evaluate(qrels, read_run(REPO / "artifacts" / "runs" / f"{name}.trec", qrels.keys()))
+    scores[name] = {query: values["ndcg@10"] for query, values in per_query.items()}
+diffs = {query: scores["nori"][query] - scores["baseline"][query] for query in sorted(qrels)}
+# 「같음」은 두 값이 실수로 같은 것이다. 반올림하지 않는다.
+up = [q for q, d in diffs.items() if d > 0]
+down = [q for q, d in diffs.items() if d < 0]
+same = [q for q, d in diffs.items() if d == 0]
+print(f"질의 {len(diffs)}개: 오름 {len(up)}, 내림 {len(down)}, 같음 {len(same)}, 합 {len(up) + len(down) + len(same)}")
+print(f"차이의 평균 {fsum(diffs.values()) / len(diffs):.6f}")
+print(f"같은 질의 가운데 두 줄 모두 0인 질의 {sum(scores['baseline'][q] == 0 for q in same)}개, 두 줄 모두 1인 질의 {sum(scores['baseline'][q] == 1 for q in same)}개")
+print("내린 질의 (질의 ID, 기준선, nori, 차이):")
+for q in sorted(down, key=lambda q: diffs[q]):
+    print(f"  {q} {scores['baseline'][q]:.4f} {scores['nori'][q]:.4f} {diffs[q]:+.4f}")
+$ PYTHONPATH=. uv run python <임시 폴더>/per_query.py
+질의 213개: 오름 126, 내림 24, 같음 63, 합 213
+차이의 평균 0.239961
+같은 질의 가운데 두 줄 모두 0인 질의 25개, 두 줄 모두 1인 질의 37개
+내린 질의 (질의 ID, 기준선, nori, 차이):
+  906 1.0000 0.3562 -0.6438
+  606 0.5000 0.0000 -0.5000
+  1523 0.9197 0.4228 -0.4969
+  155 1.0000 0.6309 -0.3691
+  412 1.0000 0.6309 -0.3691
+  635 1.0000 0.6309 -0.3691
+  586 0.3601 0.0000 -0.3601
+  450 0.4776 0.1480 -0.3296
+  1009 0.6976 0.3904 -0.3072
+  1249 0.6309 0.3562 -0.2747
+  811 0.6364 0.3836 -0.2528
+  369 0.6367 0.3973 -0.2394
+  344 0.3869 0.1934 -0.1934
+  249 0.4372 0.2520 -0.1852
+  1402 0.1772 0.0000 -0.1772
+  1272 0.3869 0.2372 -0.1497
+  941 0.4307 0.2891 -0.1416
+  37 0.3693 0.2346 -0.1346
+  373 0.6309 0.5000 -0.1309
+  523 0.5585 0.5079 -0.0506
+  364 0.4307 0.3869 -0.0438
+  311 0.4123 0.3864 -0.0260
+  897 0.3562 0.3333 -0.0229
+  1436 0.6131 0.5912 -0.0219
+```
+
+내린 질의 24개 가운데 네 개를 보았다. 가장 많이 내린 세 개(906, 606, 1523)와, 다음으로 nDCG@10이 0이 된 586이다. 질의마다 두 색인의 `contents` 필드가 질의문을 나눈 토큰과, 검색 결과 파일에서 관련 문단의 순위를 냈다. OpenSearch를 띄워 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/worse.py
+"""내린 질의마다 질의문, 두 색인의 질의 토큰, 관련 문단의 순위를 낸다. 저장소에 넣지 않는다."""
+import json
+import sys
+
+from corpus.subset import REPO, read_qrels
+from eval.run_file import read_run
+from eval.table import QRELS
+from search.index import request
+from search.run import TOPICS, read_topics
+
+topics = read_topics(TOPICS)
+qrels = read_qrels(QRELS)
+runs = {name: read_run(REPO / "artifacts" / "runs" / f"{name}.trec", qrels.keys()) for name in ("baseline", "nori")}
+request("GET", "/_cluster/health/baseline,nori?wait_for_status=green&timeout=60s")
+for query in sys.argv[1:]:
+    print(f"질의 {query} 「{topics[query]}」")
+    relevant = sorted(passage for passage, grade in qrels[query].items() if grade > 0)
+    for name, run in runs.items():
+        body = json.dumps({"field": "contents", "text": topics[query]}).encode()
+        tokens = [token["token"] for token in request("POST", f"/{name}/_analyze", body)["tokens"]]
+        ranking = run.get(query, [])
+        ranks = {passage: ranking.index(passage) + 1 for passage in relevant if passage in ranking}
+        print(f"  {name}: 토큰 {tokens}, 관련 문단의 순위 {ranks} (관련 {len(relevant)}개 가운데 100위 안 {len(ranks)}개)")
+$ PYTHONPATH=. uv run python <임시 폴더>/worse.py 906 606 1523 586
+질의 906 「인동(仁同)은 경상북도 구미시에 위치하는 지명인가요?」
+  baseline: 토큰 ['인동', '仁', '同', '은', '경상북도', '구미시에', '위치하는', '지명인가요'], 관련 문단의 순위 {'172658#10': 1} (관련 1개 가운데 100위 안 1개)
+  nori: 토큰 ['인동', '인', '同', '경상', '북도', '구미', '시', '위치', '지명', '이'], 관련 문단의 순위 {'172658#10': 6} (관련 1개 가운데 100위 안 1개)
+질의 606 「조선에서 가장 어린 왕은 누구인가?」
+  baseline: 토큰 ['조선에서', '가장', '어린', '왕은', '누구인가'], 관련 문단의 순위 {'867281#3': 3} (관련 1개 가운데 100위 안 1개)
+  nori: 토큰 ['조선', '어리', '왕', '누구', '이'], 관련 문단의 순위 {'867281#3': 23} (관련 1개 가운데 100위 안 1개)
+질의 1523 「최고차항의 차수가 2인 다항 방정식은 어떤 방정식인가요?」
+  baseline: 토큰 ['최고차항의', '차수가', '2인', '다항', '방정식은', '어떤', '방정식인가요'], 관련 문단의 순위 {'48345#0': 3, '83#12': 1} (관련 2개 가운데 100위 안 2개)
+  nori: 토큰 ['최고차', '항', '차수', '2', '인', '다항', '방정', '식', '방정', '식', '이'], 관련 문단의 순위 {'48345#0': 7, '83#12': 6} (관련 2개 가운데 100위 안 2개)
+질의 586 「영국의 첫번째 식민지는 어디인가요?」
+  baseline: 토큰 ['영국의', '첫번째', '식민지는', '어디인가요'], 관련 문단의 순위 {'50672#24': 4, '595594#1': 2} (관련 5개 가운데 100위 안 2개)
+  nori: 토큰 ['영국', '번', '식민', '지', '어디', '이'], 관련 문단의 순위 {'1748960#2': 37, '50672#22': 25, '50672#24': 55, '50672#32': 36, '595594#1': 16} (관련 5개 가운데 100위 안 5개)
+```
+
+출력에서 보이는 것:
+
+- 네 질의 모두 관련 문단이 nori에서 더 낮은 순위로 내려갔다. 586은 100위 안의 관련 문단이 2개에서 5개로 늘었지만, 가장 높은 관련 문단이 2위에서 16위로 내려갔다.
+- 기준선이 한 토큰으로 남긴 어절을 nori는 더 작은 토큰으로 나누었고, 원래의 낱말은 토큰에 없다: 「경상북도」 → 「경상」 「북도」, 「구미시에」 → 「구미」 「시」, 「방정식은」 → 「방정」 「식」, 「식민지는」 → 「식민」 「지」. 이 낱말들이 복합어로 분석되어 분해 방식 `DISCARD`(위 「nori 분석기의 기본값」)에 따라 원래의 낱말이 버려진 것으로 보인다(추론이다. `explain`으로 각 토큰의 분석 유형을 보지 않았다).
+- nori의 토큰에서 빠진 낱말이 있다: 606의 「가장」, 586의 「첫」과 「째」. 품사 필터가 지운 것으로 보이지만(추론이다), 토크나이저만 쓴 출력이나 `explain`으로 품사를 보지 않아서 확인하지 못했다.
+- 906의 「仁」은 「인」으로 바뀌었고 「同」은 그대로 남았다.
+
+원인은 추론이다. 어절이 흔한 낱말(「시」 「식」 「지」 「항」)로 나뉘면서, 그 낱말을 가진 다른 문단도 점수를 받아 관련 문단의 순위가 내려간 것으로 보인다. 606은 「가장」이 지워져 「가장 어린」이라는 조건이 질의에서 빠진 것으로 보인다. 문단별 점수(`_explain`)는 보지 않았으므로 확인하지 못했다. 나머지 내린 질의 20개는 보지 않았다.
 
 **전체 검사와 타입 검사**
 
@@ -2761,7 +2875,7 @@ checks/test_log.py ..                                                    [ 81%]
 checks/test_public_text.py ..........                                    [ 96%]
 embed/test_speed.py ..                                                   [100%]
 
-============================== 66 passed in 5.70s ==============================
+============================== 66 passed in 5.37s ==============================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
