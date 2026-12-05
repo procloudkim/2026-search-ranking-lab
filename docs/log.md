@@ -2926,7 +2926,7 @@ $ uv run python -m checks.public_text issue <임시 폴더>/ticket-failure-cases
 
 - 「실패 사례」 티켓을 발행한다: 이슈 #25로 발행했다. 본문에 아래 「검사 지점」 절을 넣었고, 사용자가 그 절을 승인하기 전이어서 라벨은 `needs-triage`다. GitHub의 의존 관계로 #15에 막혀 있다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다.
 - `ready-for-agent` 티켓의 검사 지점은 반드시 고친다: `docs/agents/triage-labels.md`에 규칙을 더했다. 티켓 본문에 「검사 지점」 절을 두고, 사용자가 그 절까지 승인한 티켓에만 `ready-for-agent`를 붙이며, `/implement`는 그 절의 검사 지점을 합의된 것으로 쓴다. 열린 티켓 #13 ~ #17에는 아직 이 절이 없다.
-- `make eval`의 질의별 수는 고친다: 사용자는 재귀적 자가 개선으로 고치고, 매우 중요한 것이어서 지표와 수치로 냉철하게 검수해야 한다고 했다. 수치로 검수할 조건(세 수의 합, nori 줄의 값, 기존 표의 해시, 공개 평가 도구로 따로 센 수, 두 프로세스)을 넣은 티켓 초안을 썼고, 발행하지 않았다. 「재귀적 자가 개선」의 뜻은 사용자에게 물었다.
+- `make eval`의 질의별 수는 고친다: 사용자는 재귀적 자가 개선으로 고치고, 매우 중요한 것이어서 지표와 수치로 냉철하게 검수해야 한다고 했다. 수치로 검수할 조건(세 수의 합, nori 줄의 값, 기존 표의 해시, 공개 평가 도구로 따로 센 수, 두 프로세스)을 넣은 티켓 초안을 썼고, 발행하지 않았다. 「재귀적 자가 개선」의 뜻은 사용자에게 물었고, 사용자가 정의를 주었다: 자기 평가 → 수정 → 검증을 반복하고, 개선하는 능력 자체가 나아지는지 검증할 수 있어야 한다. 초안은 다음 세션에 이슈 #26으로 발행했다(아래 「남은 결정: 이슈 #12 세션 뒤」).
 
 ```
 $ uv run python -m checks.public_text issue <임시 폴더>/ticket-failure-cases.md && gh issue create --title "[1단계] README의 실패 사례: 지표가 낮은 질의와 그 원인" --body-file <임시 폴더>/ticket-failure-cases.md --label needs-triage
@@ -3008,3 +3008,37 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
+
+### 남은 결정: 이슈 #12 세션 뒤
+
+이슈 #12 세션이 끝날 때 답을 받지 못한 네 가지를 사용자가 정했다(2026-12-05).
+
+| 물은 것 | 정한 것 | 한 일 |
+|---|---|---|
+| `make eval`의 재귀적 자가 개선 티켓 | 발행한다. 줄마다 오른 · 내린 · 같은 질의의 수는 이 티켓이 맡고 #25에서 뺀다. 1단계의 #13보다 먼저 해서 벡터 줄과 RRF 줄도 처음부터 수가 나오게 한다 | 이슈 #26으로 발행했다. 「검사 지점」 절은 구현 직전에 승인을 받으므로 라벨은 `needs-triage`다 |
+| #25의 「검사 지점」 절 | 「세 수의 합」 줄을 뺀 절(README 대조 한 줄)로 승인했다 | #25의 본문에서 세 수를 #26으로 넘기고, #26에 막히게 했으며, 라벨을 `ready-for-agent`로 바꿨다 |
+| #13 ~ #17의 「검사 지점」 절 | 티켓마다 구현 직전에 그 티켓의 코드를 읽고 써서 승인을 받는다. 그 사이 라벨은 그대로 둔다 | 아직 없다. `docs/agents/triage-labels.md`의 규칙(승인 전에는 `needs-triage`)과 라벨이 그때까지 어긋난다 |
+| 작업 기록의 「주장 낱말 ↔ 출력」 검사 | 만들지 않는다. 위 회고의 분류(이 세션의 판단)로 16건 가운데 많아야 3건을 잡는다 | 없음 |
+
+```
+$ uv run python -m checks.public_text issue <캐시 폴더>/ticket-drafts/make-eval-rsi-round1.md && echo "초안 공개 글 검사 통과"
+초안 공개 글 검사 통과
+$ gh issue create --title "[1단계] `make eval`의 재귀적 자가 개선 1회차: 줄마다 오른·내린·같은 질의의 수" --body-file <캐시 폴더>/ticket-drafts/make-eval-rsi-round1.md --label needs-triage
+https://github.com/procloudkim/2026-search-ranking-lab/issues/26
+$ uv run python -m checks.public_text issue <임시 폴더>/25-new.md && echo "공개 글 검사 통과"
+공개 글 검사 통과
+$ gh issue edit 25 --body-file <임시 폴더>/25-new.md && id=$(gh api $R/issues/26 --jq .id) && gh api --method POST $R/issues/25/dependencies/blocked_by -F issue_id=$id --jq .number && gh issue edit 25 --remove-label needs-triage --add-label ready-for-agent && diff <(gh issue view 25 --json body --jq .body) <임시 폴더>/25-new.md && echo "본문 같음"
+https://github.com/procloudkim/2026-search-ranking-lab/issues/25
+25
+https://github.com/procloudkim/2026-search-ranking-lab/issues/25
+23d22
+< 
+$ gh api $R/issues/25/dependencies/blocked_by --jq '[.[].number]'
+[15,26]
+$ gh issue view 25 --json labels --jq '[.labels[].name]'
+["ready-for-agent"]
+$ gh issue view 26 --json labels --jq '[.labels[].name]'
+["needs-triage"]
+```
+
+`$R`는 `repos/procloudkim/2026-search-ranking-lab`이다. 받은 #25 본문은 올린 파일과 끝의 빈 줄 하나만 다르다. `diff`가 0이 아닌 값으로 끝나서 「본문 같음」은 나오지 않았다.
