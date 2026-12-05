@@ -13,7 +13,7 @@ import pytest
 from corpus.subset import REPO, read_qrels
 from eval import table
 from eval.run_file import format_run, read_run
-from eval.table import END, EXPERIMENTS, QRELS, README, START, build_table, rows, with_table
+from eval.table import END, EXPERIMENTS, QRELS, README, START, build_table, count_changes, rows, with_tables
 
 # 새 프로세스에서 표의 값을 계산하고, 계산하는 동안 연 파일과 연결한 주소를 감사 훅으로 모아 함께 낸다.
 # 훅은 모듈을 불러온 뒤에 걸어서, Python과 패키지의 파일을 읽는 것은 세지 않는다.
@@ -28,9 +28,10 @@ print(json.dumps({"rows": rows(), "events": events}, ensure_ascii=False))
 
 
 def test_readme_has_the_table_that_make_eval_makes() -> None:
-    # 검사 2: 저장소 안의 산출물에서 다시 만든 표가 README의 표와 같다. 검색 결과 파일을 바꾸고 make eval을 잊으면 실패한다.
+    # 검사 2: 저장소 안의 산출물에서 다시 만든 결과 표와 질의별 변화 표가 README의 표와 같다.
+    # 검색 결과 파일을 바꾸고 make eval을 잊으면 실패한다.
     readme = README.read_text(encoding="utf-8")
-    assert with_table(readme, build_table(rows())) == readme
+    assert with_tables(readme, rows()) == readme
 
 
 def test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one() -> None:
@@ -97,6 +98,9 @@ def test_difference_columns_compare_with_the_previous_row_in_the_config_and_with
         ["+0.3234 [+0.2721, +0.3775]", "+0.0000 [+0.0000, +0.0000]"],
         ["-0.3234 [-0.3775, -0.2721]", "-0.3234 [-0.3775, -0.2721]"],
     ]
+    # 질의별 변화의 세 수도 기준선이 아니라 previous가 가리키는 줄과 비교해 센다(이슈 #26).
+    # 기준선을 뒤집으면 nDCG@10이 오른 질의 6개, 내린 질의 115개, 같은 질의 92개다(docs/log.md 이슈 #26 절의 P4)
+    assert [row[4] for row in rows()] == [None, (115, 6, 92), (6, 115, 92)]
 
 
 @pytest.mark.parametrize("configs", [
@@ -117,7 +121,15 @@ def test_wrong_previous_stops_the_table(
 def test_differences_that_round_to_zero_are_written_without_a_minus_sign() -> None:
     mean = {"ndcg@10": 0.5, "recall@100": 0.5, "mrr@10": 0.5}
     row = ("eval/experiments/x.toml", {"name": "가"}, mean,
-           {"previous": (-0.00004, -0.0001, 0.00002), "baseline": (-0.0, -0.00004, 0.0)})
+           {"previous": (-0.00004, -0.0001, 0.00002), "baseline": (-0.0, -0.00004, 0.0)}, (0, 0, 1))
     assert build_table([row]).splitlines()[2].split(" | ")[3:5] == [
         "+0.0000 [-0.0001, +0.0000]", "+0.0000 [+0.0000, +0.0000]"
     ]
+
+
+def test_count_changes_counts_queries_that_went_up_down_or_stayed_within_1e_12() -> None:
+    # 질의별 차이(앞 - 뒤): +0.5, +0.1, -0.25, 0, +1e-12, -1e-12, +2e-12, -2e-12.
+    # 오른 질의와 내린 질의의 수를 다르게 두어, 둘을 바꿔 세는 실수도 잡는다
+    after = [0.5, 0.6, 0.25, 0.3, 1e-12, 0.0, 2e-12, 0.0]
+    before = [0.0, 0.5, 0.5, 0.3, 0.0, 1e-12, 0.0, 2e-12]
+    assert count_changes(after, before) == (3, 2, 3)  # (오른 질의, 내린 질의, 같은 질의)

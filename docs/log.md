@@ -3042,3 +3042,380 @@ $ gh issue view 26 --json labels --jq '[.labels[].name]'
 ```
 
 `$R`는 `repos/procloudkim/2026-search-ranking-lab`이다. 받은 #25 본문은 올린 파일과 끝의 빈 줄 하나만 다르다. `diff`가 0이 아닌 값으로 끝나서 「본문 같음」은 나오지 않았다.
+
+### 이슈 #26: `make eval`의 재귀적 자가 개선 1회차: 줄마다 오른 · 내린 · 같은 질의의 수
+
+이 티켓은 `make eval`(평가 도구)을 재귀적 자가 개선의 1회차로 고친다. 사용자가 준 정의는 「자기 평가 → 수정 → 검증을 반복하고, 개선하는 능력 자체가 나아지는지 검증할 수 있어야 한다」이다(위 「회고: 이슈 #12 세션」). 고친 것은 평가 도구이고 검색 설정은 바꾸지 않았다. 이 절의 수치를 보고 검색 설정을 고르지 않는다(원칙 6).
+
+**검사 지점과 탐침 (사용자, 2026-12-05)**
+
+구현하기 직전에 이 세션이 `eval/`의 코드를 읽고, 티켓의 「검사 지점」 절을 고친 글과 탐침 다섯 개, 판정 규칙을 써서 사용자에게 물었다. 사용자는 둘 다 권장안대로 승인했다. 티켓 본문의 절을 승인한 글로 바꾸고 라벨을 `ready-for-agent`로 바꾸었다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다.
+
+```
+$ uv run python -m checks.public_text issue <임시 폴더>/26-new.md && gh issue edit 26 --body-file <임시 폴더>/26-new.md && gh issue edit 26 --remove-label needs-triage --add-label ready-for-agent && diff <(gh issue view 26 --json body --jq .body) <임시 폴더>/26-new.md; gh issue view 26 --json labels --jq '[.labels[].name]'
+https://github.com/procloudkim/2026-search-ranking-lab/issues/26
+https://github.com/procloudkim/2026-search-ranking-lab/issues/26
+47d46
+< 
+["ready-for-agent"]
+```
+
+탐침은 `eval/test_probes.py`가 임시 폴더에 만든다. 직전 줄은 모두 기준선이다. 저장소의 `artifacts/runs/`와 `eval/experiments/`에 파일을 더하면 결과 표의 1:1 대응 검사가 깨지므로 그곳에 두지 않았다. P5의 「10위에서 자르기」는 티켓의 「섞거나 순위를 뒤집어」에 없던 조작이고, 승인을 받을 때 그렇다고 밝혔다.
+
+| 탐침 | 만든 방법 | 판정하는 사실 | 참값 (아래 출력) |
+|---|---|---|---|
+| P1 평균은 오르고 내린 질의가 있음 | nori의 검색 결과 그대로 | 내린 질의의 수 | 내린 24 (오른 126, 같은 63), 차이 +0.2400 [+0.1950, +0.2863] |
+| P2 오름과 내림이 상쇄됨 | 질의 ID의 문자열 순서로, 그때까지의 차이 합이 0 이하면 nori를, 아니면 기준선을 뒤집은 결과를 고른다. 구성 조건: 평균 차이의 절댓값 < 0.005, 95% 구간이 0을 포함 | 오른 질의의 수와 내린 질의의 수 | 오른 81, 내린 68 (같은 64), 차이 +0.0022 [-0.0627, +0.0659] |
+| P3 질의 하나만 내림 | 뒤집으면 nDCG@10이 내리는 첫 질의(ID의 문자열 순서)만 기준선의 순위를 뒤집는다. 그 질의는 1003이다 | 내린 질의의 수와 같은 질의의 수 | 내린 1, 같은 212, 차이 -0.0005 [-0.0016, +0.0000] |
+| P4 대조: 모든 질의를 뒤집음 | 기준선의 순위를 질의마다 뒤집는다 | 평균 차이와 95% 구간의 상한이 0보다 작다 | 차이 -0.3234 [-0.3775, -0.2721] |
+| P5 Recall@100만 내림 | 관련 문단이 11 ~ 100위에 있는 질의의 결과를 10위에서 자른다 | Recall@100이 내린 질의의 수 | 84 (nDCG@10은 213개 모두 같음) |
+
+판정 규칙: 탐침 줄의 사실이 `make eval`이 쓴 README의 표에 숫자로 적혀 있고 참값과 같으면 「드러냄」이다. 평균이나 구간에서 개수를 짐작하는 것은 세지 않는다. 참값은 `eval/test_probes.py`가 `evaluate`로 따로 낸다. 판정은 `make eval`과 같은 함수(`eval.table.main`)가 임시 폴더의 README 사본에 쓴 글을 읽으므로, 바꾸기 전의 코드에도 그대로 돌릴 수 있다. P1 ~ P3의 사실이 개수여서 개수 표를 더하면 드러나게 되어 있다는 한계가 있다. 그래서 지금도 드러나는 P4(퇴행 감시)와, 바꾼 뒤에도 놓칠 P5를 함께 두었다. P5는 `xfail(strict=True)`여서 다음 회차가 드러내면 검사가 실패해 표시를 지우게 된다. P4의 사실은 개수가 아니라 부호여서, 칸에서 읽은 평균과 상한이 참값(아래 출력의 -0.3234와 -0.2721)처럼 0보다 작은지 본다.
+
+참값은 아래 스크립트로 냈다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/probe_facts.py
+"""탐침마다 참값을 낸다. 저장소에 넣지 않는다."""
+from eval.bootstrap import paired_bootstrap
+from eval.test_probes import BASELINE, NORI, _counts, _per_query, _reversed, cancelling, cut_at_10, one_query_down
+
+for name, probe in [("P1", NORI), ("P2", cancelling()), ("P3", one_query_down()), ("P4", _reversed(BASELINE)), ("P5", cut_at_10())]:
+    mean, low, high = paired_bootstrap(_per_query(probe), _per_query(BASELINE))
+    print(name, _counts(probe), f"nDCG@10 차이 {mean:+.4f} [{low:+.4f}, {high:+.4f}]")
+print("P3 질의:", [q for q in BASELINE if one_query_down()[q] != BASELINE[q]])
+print("P5 Recall@100:", _counts(cut_at_10(), "recall@100"))
+$ PYTHONPATH=. uv run python <임시 폴더>/probe_facts.py
+P1 {'오른 질의': 126, '내린 질의': 24, '같은 질의': 63} nDCG@10 차이 +0.2400 [+0.1950, +0.2863]
+P2 {'오른 질의': 81, '내린 질의': 68, '같은 질의': 64} nDCG@10 차이 +0.0022 [-0.0627, +0.0659]
+P3 {'오른 질의': 0, '내린 질의': 1, '같은 질의': 212} nDCG@10 차이 -0.0005 [-0.0016, +0.0000]
+P4 {'오른 질의': 6, '내린 질의': 115, '같은 질의': 92} nDCG@10 차이 -0.3234 [-0.3775, -0.2721]
+P5 {'오른 질의': 0, '내린 질의': 0, '같은 질의': 213} nDCG@10 차이 +0.0000 [+0.0000, +0.0000]
+P3 질의: ['1003']
+P5 Recall@100: {'오른 질의': 0, '내린 질의': 84, '같은 질의': 129}
+```
+
+P1의 세 수는 이슈 #12 절의 「질의별 변화」에서 실수가 정확히 같은 것을 「같음」으로 센 출력(`질의 213개: 오름 126, 내림 24, 같음 63, 합 213`)과 같다. 「같음」의 기준을 실수가 정확히 같은 것으로 바꾼 아래 M2에서도, 실제 검색 결과 파일의 수를 보는 검사는 실패하지 않았다.
+
+**자기 평가: 바꾸기 전 값**
+
+`eval/table.py`를 고치기 전에 아래 셋을 받았다. 탐침 검사 파일은 이때 처음 썼고, 그 뒤로 고치지 않았다. 이 순서는 이 세션의 작업 순서이고 출력으로 보일 수는 없다.
+
+```
+$ sed -n '/<!-- make eval이 이 줄부터/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum | tee <임시 폴더>/before-block.sha
+1c1fb7111e9420c6e1bd7628c6c53a6409832fccee70119e9bc3d58997595eeb  -
+$ bash -c 'time make eval' 2>&1
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+
+real	0m0.831s
+user	0m0.455s
+sys	0m0.061s
+$ git status --short; uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|ERROR|passed|failed"; git status --short
+?? eval/test_probes.py
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 평균은 오르고 내린 질의가 있음] FAILED [ 14%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 오름과 내림이 상쇄됨] FAILED [ 28%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 질의 하나만 내림] FAILED [ 42%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 대조: 모든 질의를 뒤집음] PASSED [ 57%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100만 내림] XFAIL [ 71%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 85%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [100%]
+=================================== FAILURES ===================================
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 평균은 오르고 내린 질의가 있음]
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 오름과 내림이 상쇄됨]
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 질의 하나만 내림]
+==================== 3 failed, 3 passed, 1 xfailed in 3.14s ====================
+?? eval/test_probes.py
+```
+
+바꾸기 전에 드러낸 탐침은 다섯 개 가운데 하나(P4)다. 검사 파일을 돌린 앞뒤로 `git status`가 같아서, 판정이 진짜 README를 고치지 않은 것도 보였다.
+
+**수정**
+
+- `eval/table.py`: `count_changes`(질의별 값 두 목록에서 오른 · 내린 · 같은 질의의 수를 센다)와 「같음」의 기준 `SAME = 1e-12`를 더했다. `rows()`가 기준선이 아닌 줄마다 「직전 줄과의 차이」 칸에 넘기는 것과 같은 두 목록(`ndcg[path]`, `ndcg[previous]`)으로 세 수를 세어 줄의 마지막 칸에 둔다. 기준선 줄의 그 칸은 `None`이다. `build_counts_table`이 질의별 변화 표를 만들고, `with_table`은 표시 한 쌍을 인자로 받으며, `with_tables`가 두 표를 함께 다시 쓴다. `main`은 두 표를 모두 쓰고 출력한다.
+- `README.md`: 결과 표 절 아래에 「질의별 변화」를 두고, 새 표시 한 쌍 사이에 `make eval`이 표를 쓴다. 기존 두 표시 사이의 글은 바꾸지 않았다.
+- 검사: `eval/test_table.py`에 세는 함수의 검사를 더하고, README 대조를 두 표로 넓혔다. `eval/test_public_tool.py`에 공개 평가 도구로 센 세 수와의 대조를 더했다. 두 프로세스 검사(검사 3)는 세 수가 `rows()`의 결과에 들어 있으므로 고치지 않았다.
+- `docs/00-PLAN.md` 6절의 `eval/` 줄에 질의별 변화 표와 탐침 검사를 적었다.
+
+**검증 (수치)**
+
+바꾼 뒤에 `make eval`을 실행하고 기존 결과 표 부분의 해시를 바꾸기 전 값과 나란히 냈다.
+
+```
+$ bash -c 'time make eval' 2>&1; sed -n '/<!-- make eval이 이 줄부터 「결과 표 끝」/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum; cat <임시 폴더>/before-block.sha
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+
+| 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |
+|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+
+real	0m0.812s
+user	0m0.434s
+sys	0m0.055s
+1c1fb7111e9420c6e1bd7628c6c53a6409832fccee70119e9bc3d58997595eeb  -
+1c1fb7111e9420c6e1bd7628c6c53a6409832fccee70119e9bc3d58997595eeb  -
+```
+
+nori 줄의 세 수는 126 / 24 / 63이고 합은 213이다. 기존 결과 표 부분의 해시는 바꾸기 전과 같다. 바꾼 뒤에는 `sed`의 시작 패턴을 「결과 표 끝」까지 넣어 좁혔다. 바꾸기 전의 패턴(`<!-- make eval이 이 줄부터`)은 새 표의 시작 표시에도 맞아서, 바꾼 README에서는 새 표까지 함께 잡기 때문이다. 바꾸기 전 README(HEAD)에는 그 표시가 한 줄뿐이고, 좁힌 패턴으로 잡아도 해시가 같다.
+
+```
+$ git show HEAD:README.md | grep -c '<!-- make eval이 이 줄부터'; grep -c '<!-- make eval이 이 줄부터' README.md; git show HEAD:README.md | sed -n '/<!-- make eval이 이 줄부터 「결과 표 끝」/,/<!-- 결과 표 끝 -->/p' | sha256sum
+1
+2
+1c1fb7111e9420c6e1bd7628c6c53a6409832fccee70119e9bc3d58997595eeb  -
+```
+ 세 수가 「직전 줄과의 차이」 칸과 같은 질의별 값 목록에서 나오는지는 아래 스크립트로 보였다. 목록의 평균이 표의 값과 소수 여섯째 자리까지 같다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/same_list.py
+"""질의별 변화 표의 세 수와 「직전 줄과의 차이」 칸이 같은 질의별 값 목록에서 나오는지 본다. 저장소에 넣지 않는다."""
+from math import fsum
+
+from corpus.subset import REPO, read_qrels
+from eval.metrics import evaluate
+from eval.run_file import read_run
+from eval.table import QRELS, count_changes, rows
+
+qrels = read_qrels(QRELS)
+for path, config, _, differences, counts in rows():
+    if counts is None:
+        continue
+    lists = []
+    for p in (path, config["previous"]):
+        run = next(c for q, c, *_ in rows() if q == p)["run"]
+        per_query, _ = evaluate(qrels, read_run(REPO / run, qrels.keys()))
+        lists.append([per_query[q]["ndcg@10"] for q in sorted(per_query)])
+    diffs = [a - b for a, b in zip(*lists, strict=True)]
+    print(path, "세 수", counts, "합", sum(counts), "| 같은 목록으로 다시 센 수", count_changes(*lists))
+    print("  차이 목록의 평균", f"{fsum(diffs) / len(diffs):.6f}", "| 표의 직전 줄과의 차이", f"{differences['previous'][0]:.6f}")
+$ PYTHONPATH=. uv run python <임시 폴더>/same_list.py
+eval/experiments/nori.toml 세 수 (126, 24, 63) 합 213 | 같은 목록으로 다시 센 수 (126, 24, 63)
+  차이 목록의 평균 0.239961 | 표의 직전 줄과의 차이 0.239961
+```
+
+바꾼 뒤의 탐침 검사다. 드러낸 탐침은 다섯 개 가운데 넷(P1 ~ P4)이고, P5는 예정대로 놓쳤다.
+
+```
+$ uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|passed|failed"
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 평균은 오르고 내린 질의가 있음] PASSED [ 14%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 오름과 내림이 상쇄됨] PASSED [ 28%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 질의 하나만 내림] PASSED [ 42%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 대조: 모든 질의를 뒤집음] PASSED [ 57%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100만 내림] XFAIL [ 71%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 85%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [100%]
+========================= 6 passed, 1 xfailed in 3.00s =========================
+```
+
+**검사가 실패할 수 있는지**
+
+공개 평가 도구와의 대조는 구현을 마친 뒤에 써서 처음부터 통과했다. 그래서 `eval/table.py`와 README를 저장소 밖에 복사해 두고 한 곳씩 일부러 망가뜨린 뒤 관련 검사 세 파일을 돌리고, 복사본으로 되돌렸다. 이 확인은 손으로 한 번 했다.
+
+```
+$ cp eval/table.py <임시 폴더>/table.py.bak; cp README.md <임시 폴더>/README.md.bak
+$ run() { uv run pytest eval/test_table.py eval/test_public_tool.py eval/test_probes.py -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|passed|failed" | sed 's/ - .*//'; }
+$ echo "== M1: 오른 질의와 내린 질의를 바꿔 돌려줌"; sed -i 's/return sum(d > SAME for d in diffs), sum(d < -SAME for d in diffs)/return sum(d < -SAME for d in diffs), sum(d > SAME for d in diffs)/' eval/table.py; grep -c "return sum(d < -SAME" eval/table.py; run; cp <임시 폴더>/table.py.bak eval/table.py
+== M1: 오른 질의와 내린 질의를 바꿔 돌려줌
+1
+FAILED eval/test_table.py::test_readme_has_the_table_that_make_eval_makes
+FAILED eval/test_public_tool.py::test_counts_of_each_row_match_counts_from_public_tool_values
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 평균은 오르고 내린 질의가 있음]
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 오름과 내림이 상쇄됨]
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 질의 하나만 내림]
+5 failed, 14 passed, 1 xfailed in 6.59s
+$ echo "== M2: 같음을 실수가 정확히 같은 것으로 셈"; sed -i 's/^SAME = 1e-12$/SAME = 0.0/' eval/table.py; grep -c "^SAME = 0.0" eval/table.py; run; cp <임시 폴더>/table.py.bak eval/table.py
+== M2: 같음을 실수가 정확히 같은 것으로 셈
+1
+FAILED eval/test_table.py::test_count_changes_counts_queries_that_went_up_down_or_stayed_within_1e_12
+1 failed, 18 passed, 1 xfailed in 6.52s
+$ echo "== M3: README의 질의별 변화 표에서 수 하나를 바꿈"; sed -i 's/| 126 | 24 | 63 |/| 126 | 25 | 63 |/' README.md; grep -c "| 25 | 63 |" README.md; run; cp <임시 폴더>/README.md.bak README.md
+== M3: README의 질의별 변화 표에서 수 하나를 바꿈
+1
+FAILED eval/test_table.py::test_readme_has_the_table_that_make_eval_makes
+1 failed, 18 passed, 1 xfailed in 6.51s
+$ echo "== 되돌린 뒤"; cmp eval/table.py <임시 폴더>/table.py.bak && cmp README.md <임시 폴더>/README.md.bak && echo "두 파일 되돌림"; run
+== 되돌린 뒤
+두 파일 되돌림
+19 passed, 1 xfailed in 6.46s
+```
+
+M1에서 세는 함수의 검사는 실패하지 않았다. 손으로 만든 값에서 오른 질의와 내린 질의가 둘 다 2개여서, 둘을 바꿔 세도 결과가 같았기 때문이다. 오른 질의를 3개로 늘려 두 수를 다르게 하고 M1을 다시 넣었다. 아래의 `$t`는 `eval/test_table.py::test_count_changes_counts_queries_that_went_up_down_or_stayed_within_1e_12`다.
+
+```
+$ uv run pytest $t -q -p no:cacheprovider 2>&1 | tail -1
+1 passed in 0.20s
+$ sed -i 's/return sum(d > SAME for d in diffs), sum(d < -SAME for d in diffs)/return sum(d < -SAME for d in diffs), sum(d > SAME for d in diffs)/' eval/table.py; grep -c "return sum(d < -SAME" eval/table.py; uv run pytest $t -q -p no:cacheprovider 2>&1 | tail -1; cp <임시 폴더>/table.py.bak eval/table.py; cmp eval/table.py <임시 폴더>/table.py.bak && echo "되돌림"; uv run pytest $t -q -p no:cacheprovider 2>&1 | tail -1
+1
+1 failed in 0.23s
+되돌림
+1 passed in 0.17s
+```
+
+M2(「같음」의 기준)는 세는 함수의 검사만 잡았다. nori 줄에는 차이가 0이 아니면서 1e-12 이하인 질의가 없어서, 실제 검색 결과 파일로는 두 기준이 같은 수를 낸다(위 P1).
+
+**확인하지 못한 것**
+
+- 공개 평가 도구와의 대조는 지금 「직전 줄을 잘못 고른 경우」를 가르지 못한다. 지금 표의 직전 줄은 모두 기준선이어서, 직전 줄 대신 기준선과 비교해도 같은 수가 나온다. 이 실수는 검토 뒤에 더한 단언이 잡는다(아래 「검토」의 M4).
+- 사람이 표를 읽고 변화를 알아보는지는 판정하지 않았다. 판정 규칙은 숫자가 표에 적혀 있는지만 본다.
+
+**반복: 다음 회차의 목표**
+
+바꾼 뒤의 출력으로도 알아볼 수 없는 변화는 P5다. nDCG@10이 같고 Recall@100만 내린 질의가 84개인데, 결과 표의 Recall@100 칸은 평균만 보여 주고 질의별 변화 표는 nDCG@10만 센다. 다음 회차의 목표는 Recall@100(과 MRR@10)의 질의별 변화를 드러내는 것이다. 탐침 목록 밖에서 이미 아는 것으로, 세 수가 같은 두 줄이 서로 다른 질의를 올리고 내렸는지도 지금 출력으로는 알 수 없다. 다음 회차는 이 티켓에서 하지 않았고, 맡은 이슈는 없다. 사용자가 지금은 발행하지 않기로 정했다(2026-12-05, 아래 「검토」).
+
+| 회차 | 탐침 수 | 드러낸 탐침 수 (전 → 후) | 놓친 탐침 | 바꾼 코드의 줄 수 | `make eval`의 실행 시간 (전 → 후) |
+|---|---|---|---|---|---|
+| 1 | 5 | 1 → 4 | P5 (Recall@100만 내림) | `eval/table.py` 45줄 더함, 14줄 지움 | 0.831초 → 0.812초 (각각 한 번 잰 값) |
+
+개선하는 능력 자체가 나아졌는지는 확인하지 못했다. 회차가 하나뿐이어서 비교할 회차가 없다(원칙 8). 바꾼 코드의 줄 수는 아래 「검토」 끝의 `git diff --numstat` 출력의 `eval/table.py` 줄이다. 실행 시간은 각각 한 번 잰 값이다. 검토 뒤에 `eval/table.py`를 바꾸지 않은 채 다시 재니 2.422초였다(아래 「검토」). 같은 코드에서 잰 값의 차이가 전후의 차이보다 커서, 이 칸으로는 실행 시간이 달라졌는지 말할 수 없다.
+
+**검토**
+
+이 절을 쓴 뒤 코드 검토(`/code-review`)를 표준 축과 명세 축으로 한 번씩 돌렸다. 두 축이 같은 구멍을 짚었다. `rows()`가 세 수를 직전 줄이 아니라 기준선과 비교해 세어도, 직전 줄이 모두 기준선인 지금의 표와 탐침에서는 어떤 검사도 실패하지 않는다. 승인한 검사 지점 밖의 검사여서 사용자에게 물었고, 사용자는 기존 검사에 단언 하나를 더하는 것을 골랐다(2026-12-05). `eval/test_table.py`의 「차이 두 칸」 검사(이슈 #11)는 이미 임시 폴더에 직전 줄이 기준선이 아닌 줄을 만든다. 그 검사에 `rows()`의 세 수를 대조하는 단언을 더했다. 기대값은 위 P4의 참값(기준선을 뒤집으면 오른 6, 내린 115, 같은 92)과 그 반대 방향이다. 단언을 더한 뒤 M4를 넣어 실패하는 것을 보였다. 아래의 `$t2`는 `eval/test_table.py::test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline`다.
+
+```
+$ uv run pytest $t2 -q -p no:cacheprovider 2>&1 | tail -1
+1 passed in 4.53s
+$ echo "== M4: 세 수를 기준선과 비교해 셈"; sed -i 's/count_changes(ndcg\[path\], ndcg\[previous\])/count_changes(ndcg[path], ndcg[baseline])/' eval/table.py; grep -c "count_changes(ndcg\[path\], ndcg\[baseline\])" eval/table.py
+== M4: 세 수를 기준선과 비교해 셈
+1
+$ uv run pytest eval/test_table.py eval/test_public_tool.py eval/test_probes.py -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|passed|failed" | sed 's/ - .*//'
+FAILED eval/test_table.py::test_difference_columns_compare_with_the_previous_row_in_the_config_and_with_the_baseline
+1 failed, 18 passed, 1 xfailed in 20.04s
+$ cp <임시 폴더>/table.py.bak eval/table.py; cmp eval/table.py <임시 폴더>/table.py.bak && echo "되돌림"; uv run pytest eval/test_table.py eval/test_public_tool.py eval/test_probes.py -q -p no:cacheprovider 2>&1 | tail -1; uv run mypy eval | tail -1
+되돌림
+19 passed, 1 xfailed in 19.10s
+Success: no issues found in 11 source files
+```
+
+같은 세 파일이 앞의 M1 ~ M3에서는 6.5초 안팎에 끝났는데 여기서는 19 ~ 20초가 걸렸다. 그 사이에 바뀐 코드는 검사 하나에 더한 `rows()` 호출과, `eval/test_probes.py`의 1e-12를 같은 값의 `table.SAME`으로 바꾼 것(아래 「재검토」에서 되돌렸다)이다. 그래서 이 차이는 이 PC의 그때 부하로 추정한다. 확인하지는 않았다.
+
+나머지 지적과 한 일이다.
+
+| 지적 | 축 | 한 일 |
+|---|---|---|
+| `probe_facts.py`가 저장소 밖에서 손으로 실행한 것이라고 밝히지 않음 | 표준 | 밝혔다 |
+| P1의 세 수가 이슈 #12의 값과 같다는 문장이 다른 절의 출력에 기댐 | 표준 | 이슈 #12 절의 출력 줄을 옮기고 M2를 가리켰다 |
+| 다음 회차의 주인이 없음(「미룬 일의 주인」) | 표준 | 사용자에게 물었고, 지금은 발행하지 않기로 정했다 |
+| 바꾸기 전과 뒤의 `sed` 패턴이 다른 이유가 없음 | 표준 · 명세 | 이유와, 바꾸기 전 README에 좁힌 패턴을 쓴 출력을 더했다 |
+| `$t`를 정의하기 전에 씀 | 표준 | 정의를 출력 앞으로 옮겼다 |
+| `eval/test_public_tool.py`의 머리 설명이 새 대조를 말하지 않음 | 표준 | 한 줄 더했다 |
+| P4의 판정이 「참값과 같으면」이 아니라 부호만 봄 | 명세 | P4의 사실이 부호라는 것을 판정 규칙 옆에 적었다 |
+| 1e-12가 세 곳에 따로 있음 | 표준 · 명세 | `eval/test_probes.py`가 `table.SAME`을 쓰게 했다가, 재검토의 지적으로 되돌렸다(아래 「재검토」). `eval/test_public_tool.py`의 `TOLERANCE`는 이슈 #2부터 있던 지표 대조의 허용 오차여서 그대로 두었다 |
+| `Row`가 다섯 칸의 위치 튜플임 | 표준(판단) | 고치지 않았다. 네 칸의 위치 튜플은 이슈 #11부터 있었고, 바꾸면 이 티켓 밖의 줄까지 바뀐다 |
+| 오른 · 내린 · 같은 질의를 세는 코드가 검사 두 곳에 또 있음 | 표준(판단) | 고치지 않았다. 검사 지점이 「따로 센」 수와의 대조여서 일부러 따로 센다 |
+| `main()`이 두 표를 두 번 만듦 | 표준(판단) | 고치지 않았다. `rows()`는 한 번만 부르고, 표를 글로 만드는 일만 두 번 한다 |
+| 세 수가 「직전 줄과의 차이」 칸과 같은 목록에서 나오는 것을 지키는 검사가 없음 | 명세 | 고치지 않았다. 위의 `same_list.py` 출력과, `rows()`가 두 곳에 같은 두 목록을 넘기는 코드로 보였다 |
+| 질의별 변화 표의 「직전 줄」 칸, `main()`이 두 표를 출력하는 것 | 명세(범위) | 그대로 두었다. 직전 줄이 표에서 바로 위의 줄이 아닐 수 있어서 칸을 두었다 |
+
+검토 뒤에 다시 받은 출력이다. `eval/table.py`는 검토 뒤에 바꾸지 않았고, 탐침 판정과 `make eval`의 표는 검토 전과 같다. `make eval`의 시간만 달랐다. 이 탐침 출력은 `eval/test_probes.py`가 `table.SAME`을 쓰던 때의 것이고, 되돌린 뒤의 출력은 아래 「재검토」에 있다.
+
+```
+$ uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|passed|failed"
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 평균은 오르고 내린 질의가 있음] PASSED [ 14%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 오름과 내림이 상쇄됨] PASSED [ 28%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 질의 하나만 내림] PASSED [ 42%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 대조: 모든 질의를 뒤집음] PASSED [ 57%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100만 내림] XFAIL [ 71%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 85%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [100%]
+========================= 6 passed, 1 xfailed in 7.03s =========================
+$ bash -c 'time make eval' 2>&1 | tail -7; git diff --stat README.md; git diff --numstat
+| 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |
+|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+
+real	0m2.422s
+user	0m1.225s
+sys	0m0.131s
+ README.md | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+10	0	README.md
+1	1	docs/00-PLAN.md
+234	0	docs/log.md
+45	14	eval/table.py
+29	0	eval/test_public_tool.py
+16	4	eval/test_table.py
+```
+
+`git diff --numstat`의 `docs/log.md` 줄은 이 「검토」를 쓰기 전의 값이다. 새 파일 `eval/test_probes.py`는 git이 아직 추적하지 않아서 이 출력에 없다.
+
+**재검토**
+
+계획 9절 4번에 따라 검토를 반영한 뒤 표준 축 하나로 이 절을 다시 검토했다. 지적은 하나였다. `eval/test_probes.py`가 `table.SAME`을 쓰게 바꾸었는데, 바꾸기 전의 `eval/table.py`(HEAD)에는 `SAME`이 없다. 그러면 탐침 검사가 바꾸기 전의 코드에서 모으는 단계에서 실패하므로, 위의 「바꾸기 전의 코드에도 그대로 돌릴 수 있다」와 「그 뒤로 고치지 않았다」가 틀린 문장이 되고, 「바꾸기 전 값」을 다시 낼 수 없다. 그 줄을 처음의 `SAME = 1e-12`로 되돌렸다. 1e-12가 두 곳에 따로 있는 것은, 탐침 검사가 바꾸기 전의 코드에서도 돌아야 하기 때문이다.
+
+되돌린 파일이 바꾸기 전 값을 다시 내는지는 HEAD를 임시 작업 폴더(`git worktree`)로 꺼내 지금의 `eval/test_probes.py`만 넣고 돌려 보였다. 처음의 「바꾸기 전 값」과 같이 P4만 통과했다. 가상 환경은 저장소의 것을 썼고, 임시 작업 폴더는 지웠다.
+
+```
+$ grep -n "^SAME" eval/test_probes.py
+27:SAME = 1e-12  # 질의별 차이의 절댓값이 이 값 이하이면 「같음」이다(eval/test_public_tool.py의 허용 오차와 같다)
+$ git worktree add -q --detach <임시 폴더>/wt-head HEAD && cp eval/test_probes.py <임시 폴더>/wt-head/eval/ && (cd <임시 폴더>/wt-head && git status --short && grep -c SAME eval/table.py; <저장소>/.venv/bin/python -m pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|ERROR|passed|failed" | grep -v "^FAILED"); git worktree remove --force <임시 폴더>/wt-head; git worktree list
+?? eval/test_probes.py
+0
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] FAILED [ 14%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] FAILED [ 28%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] FAILED [ 42%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 57%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] XFAIL [ 71%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 85%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [100%]
+=================================== FAILURES ===================================
+==================== 3 failed, 3 passed, 1 xfailed in 7.51s ====================
+<저장소>  9e4bfa1 [main]
+```
+
+되돌린 뒤 지금의 코드에서 탐침 검사를 다시 돌렸다. 드러낸 탐침은 다섯 개 가운데 넷으로 같다.
+
+```
+$ uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|passed|failed"
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] PASSED [ 14%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] PASSED [ 28%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] PASSED [ 42%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 57%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] XFAIL [ 71%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 85%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [100%]
+========================= 6 passed, 1 xfailed in 7.38s =========================
+```
+
+위의 참값 출력(`probe_facts.py`)과 M2는 `eval/test_probes.py`가 처음의 상수를 쓰던 때에 받았다. 되돌린 파일은 그때와 같은 상수를 쓰므로 다시 받지 않았다. 재검토가 함께 지적한 `$t2`의 위치(정의보다 먼저 씀)도 고쳤다.
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 75 items
+
+eval/test_bootstrap.py ......                                            [  8%]
+eval/test_metrics.py .........                                           [ 20%]
+eval/test_probes.py ....x..                                              [ 29%]
+eval/test_public_tool.py ....                                            [ 34%]
+eval/test_run_file.py .......                                            [ 44%]
+eval/test_table.py .........                                             [ 56%]
+corpus/test_data_counts.py ...                                           [ 60%]
+corpus/test_subset.py .........                                          [ 72%]
+search/test_index.py ..                                                  [ 74%]
+search/test_queries_readme.py ...                                        [ 78%]
+search/test_run.py ..                                                    [ 81%]
+checks/test_log.py ..                                                    [ 84%]
+checks/test_public_text.py ..........                                    [ 97%]
+embed/test_speed.py ..                                                   [100%]
+
+======================== 74 passed, 1 xfailed in 22.48s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 28 source files
+```

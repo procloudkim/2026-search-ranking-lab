@@ -171,7 +171,7 @@ MIRACL 한국어:
 ## 6. 산출물
 
 - `README.md`: 풀려는 문제 → 구조 그림 → 결과 표(기법과 기술별 전후) → 실패 사례(지표가 낮은 질의와 그 원인) → 다시 돌리는 방법 → 한계.
-- `eval/`: 지표 코드와 검사, 검색 결과 파일을 쓰고 읽는 코드(`eval/run_file.py`), 실험 설정 파일(`eval/experiments/`의 TOML 파일. 파일 하나가 결과 표의 한 줄이고, 비교할 직전 줄을 `previous`에 적는다. `previous`가 없는 파일이 기준선이다), 질의 단위 paired bootstrap으로 nDCG@10 차이의 95% 신뢰구간을 내는 코드(`eval/bootstrap.py`. 재표본 수와 시드가 이 파일에 있다), 결과 표를 만드는 스크립트(`eval/table.py`). `make eval`이 README의 두 표시 사이에 결과 표를 다시 쓴다.
+- `eval/`: 지표 코드와 검사, 검색 결과 파일을 쓰고 읽는 코드(`eval/run_file.py`), 실험 설정 파일(`eval/experiments/`의 TOML 파일. 파일 하나가 결과 표의 한 줄이고, 비교할 직전 줄을 `previous`에 적는다. `previous`가 없는 파일이 기준선이다), 질의 단위 paired bootstrap으로 nDCG@10 차이의 95% 신뢰구간을 내는 코드(`eval/bootstrap.py`. 재표본 수와 시드가 이 파일에 있다), 결과 표를 만드는 스크립트(`eval/table.py`). `make eval`이 README의 두 표시 사이에 결과 표를 다시 쓰고, 다른 두 표시 사이에 질의별 변화 표(기준선이 아닌 줄마다 직전 줄과 비교해 nDCG@10이 오른 · 내린 · 같은 질의의 수, 이슈 #26)를 다시 쓴다. `eval/test_probes.py`는 `make eval`의 출력이 알아보아야 하는 변화를 탐침으로 만들어 그 출력에서 읽히는지 본다(이슈 #26).
 - `queries/`: 모든 질의문과 그 색인 문서(4.1절 8번).
 - `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다. 두 명령에 `INDEX=nori`를 붙이면 분석기만 nori로 바꾼 색인(색인 이름 `nori`)에 같은 일을 한다(이슈 #12).
 - `embed/`: 임베딩 모델의 CPU 속도를 재는 코드와 검사, 후보 모델의 설정 파일(`embed/candidates.toml`: 모델 이름과 리비전, 재는 조건). `make embed-speed`로 실행한다. torch와 sentence-transformers는 `make eval` · `make test` · CI가 설치하지 않는 `embed` 묶음에 있고, 모델 파일은 `~/.cache/search-ranking-lab/huggingface/`에 받는다.
