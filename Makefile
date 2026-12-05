@@ -1,4 +1,4 @@
-.PHONY: test typecheck eval subset opensearch-start opensearch-status opensearch-stop index search
+.PHONY: test typecheck eval rebuild subset opensearch-start opensearch-status opensearch-stop index search
 
 # OpenSearch 배포본과 데이터 폴더는 저장소 밖에 둔다(docs/00-PLAN.md 4.1절 14번).
 OPENSEARCH_HOME := $(HOME)/.cache/search-ranking-lab/opensearch/opensearch-3.10.1
@@ -15,6 +15,18 @@ typecheck:
 # eval/ 폴더가 있으므로 .PHONY에 넣지 않으면 make가 이 명령을 건너뛴다.
 eval:
 	uv run python -m eval.table
+
+# 옮겨 둔 원본 파일에서 부분집합, 색인, 검색 결과 파일을 차례로 다시 만든다(docs/00-PLAN.md 4.1절 12번).
+# 단계마다 걸린 시간과, 끝에 산출물의 해시를 낸다. 앞 단계가 실패하면 멈춘다. OpenSearch는 띄운 채 둔다.
+# time은 bash의 것을 쓴다(기본 셸 dash에서는 다른 형식의 /usr/bin/time이 실행된다).
+# 부분집합의 해시는 ~/ 아래에서 재어, 출력에 홈 폴더의 절대 경로가 나오지 않게 한다.
+rebuild: SHELL := /bin/bash
+rebuild: opensearch-start
+	time $(MAKE) --no-print-directory subset
+	time $(MAKE) --no-print-directory index
+	time $(MAKE) --no-print-directory search
+	cd ~/.cache/search-ranking-lab && sha256sum subset/passages.jsonl
+	sha256sum artifacts/runs/baseline.trec
 
 subset:
 	uv run python -m corpus.subset

@@ -176,7 +176,7 @@ MIRACL 한국어:
 - `search/`: OpenSearch에 색인하고 검색하는 코드와 검사. `make opensearch-start`, `make opensearch-status`, `make opensearch-stop`으로 OpenSearch를 띄우고 내리며, `make index`로 기준선 색인(색인 이름 `baseline`)을 새로 만들고, `make search`로 dev 질의를 검색해 기준선의 검색 결과 파일을 만든다.
 - `corpus/`: 말뭉치 부분집합을 만드는 코드와 검사, 부분집합의 설정 파일(`corpus/subset.toml`: N과 시드). `make subset`으로 실행한다.
 - `data/miracl-ko-dev/`: 저장소 안에 두는 dev 질의와 정답 파일, MIRACL의 출처와 라이선스 표기(4.1절 15 · 17번).
-- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다. 기준선의 검색 결과 파일은 `artifacts/runs/baseline.trec`이고, 그 목록 파일은 `artifacts/runs/baseline.json`이다.
+- `artifacts/`: 저장해 둔 산출물과 목록 파일(4.1절 15번). 부분집합의 목록 파일은 `artifacts/subset.json`이고, 부분집합 파일은 `~/.cache/search-ranking-lab/subset/passages.jsonl`에 있다. 기준선의 검색 결과 파일은 `artifacts/runs/baseline.trec`이고, 그 목록 파일은 `artifacts/runs/baseline.json`이다. `make rebuild`가 OpenSearch를 띄운 뒤(이미 떠 있으면 그대로 쓰고, 끝난 뒤에도 내리지 않는다) `make subset`, `make index`, `make search`를 차례로 실행하고, 단계마다 걸린 시간과 끝에 산출물의 해시를 낸다.
 - `docs/log.md`: 날짜별로 막힌 곳과 푼 방법, 안 오른 실험, 단계마다 `make rebuild`를 실행한 기록(명령, 걸린 시간, 산출물 해시).
 - 저장해 둔 산출물(4.1절 12번)의 목록 파일: 산출물마다 입력 해시, 모델 이름과 버전, 시드를 적는다. 저장소 안에 두고, 저장소 밖에 두는 임베딩은 해시만 적는다(4.1절 15번).
 - `docs/explain.md`: 단계별 설명(원칙 7). 사용자가 직접 쓴다.

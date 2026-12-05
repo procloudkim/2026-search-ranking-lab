@@ -995,3 +995,281 @@ $ make typecheck
 uv run mypy eval corpus search checks
 Success: no issues found in 21 source files
 ```
+
+### 이슈 #7: `make rebuild`와 0단계 실행 기록
+
+**정한 것 (사용자, 2026-12-05)**
+
+| 정할 것 | 고른 것 |
+|---|---|
+| `make rebuild`가 OpenSearch를 다루는 방법 | 첫 단계로 `make opensearch-start`를 실행한다. 이미 떠 있으면 그대로 쓰고, 끝난 뒤에도 내리지 않는다 |
+
+**만든 것**
+
+- `Makefile`의 `make rebuild`: OpenSearch를 띄운 뒤 `make subset`, `make index`, `make search`를 차례로 실행하고, 단계마다 걸린 시간(bash의 `time`)과 끝에 부분집합 파일과 검색 결과 파일의 해시를 낸다. `make eval`은 넣지 않았다(계획 4.1절 12번은 두 명령을 나눈다). 새 Python 코드가 없어서 새 검사도 없고, 아래의 실행 기록이 증거다.
+- 레시피의 셸을 bash로 정했다. 임시 폴더에 둔 Makefile로 손으로 확인했다. 기본 셸인 dash(`/bin/sh`)로 실행한 `default` 대상에서는 `time`이 `/usr/bin/time`(GNU time)으로 실행되어 이전 기록의 `real` 형식과 다른 출력을 냈다. 셸을 bash로 정한 `bashy` 대상에서는 `real` 형식이 나왔고, 실패하는 단계(`b`)를 `time`으로 감싸도 make가 그 단계에서 멈추고 다음 줄(`echo never`)을 실행하지 않았다.
+
+```
+$ cat <임시 폴더>/timeprobe/Makefile
+a:
+	@echo step-a
+b:
+	@exit 3
+default: a
+	time $(MAKE) --no-print-directory a
+bashy: SHELL := /bin/bash
+bashy:
+	time $(MAKE) --no-print-directory a
+	time $(MAKE) --no-print-directory b
+	echo never
+$ readlink /bin/sh
+dash
+$ cd <임시 폴더>/timeprobe && make default
+step-a
+time make --no-print-directory a
+step-a
+0.00user 0.00system 0:00.00elapsed 50%CPU (0avgtext+0avgdata 2320maxresident)k
+0inputs+0outputs (0major+241minor)pagefaults 0swaps
+$ cd <임시 폴더>/timeprobe && make bashy
+time make --no-print-directory a
+step-a
+
+real	0m0.002s
+user	0m0.000s
+sys	0m0.001s
+time make --no-print-directory b
+make[1]: *** [Makefile:4: b] Error 3
+
+real	0m0.002s
+user	0m0.002s
+sys	0m0.000s
+make: *** [Makefile:10: bashy] Error 2
+```
+
+- 부분집합 파일의 해시는 `~/.cache/search-ranking-lab` 안으로 들어가 재게 했다. make가 실행하는 명령을 출력할 때 홈 폴더의 절대 경로가 나오지 않게 하려는 것이다.
+
+**실행하기 전의 상태**
+
+OpenSearch가 내려가 있었고, 바뀐 파일은 `Makefile`뿐이었다. 실행 전후의 상태를 잰 명령(`git`, `sha256sum`, `stat`, `curl`, `jq`, `python -c`)은 저장소의 명령이 아니라 손으로 실행한 것이다.
+
+```
+$ git status --short
+ M Makefile
+$ make opensearch-status
+응답하지 않는다: http://127.0.0.1:9200
+make: *** [Makefile:50: opensearch-status] Error 1
+$ sha256sum artifacts/subset.json artifacts/runs/baseline.trec artifacts/runs/baseline.json README.md
+e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7  artifacts/subset.json
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  artifacts/runs/baseline.trec
+47bd06edbeec61be3803dc1b11906ab95d63f2f4fae3d8b42faf9c5dadc8c26f  artifacts/runs/baseline.json
+73a807dca4d9a79b9aa5f047f414579c74c0efca0f0ae51279c1c3ad13d23e73  README.md
+$ cd ~/.cache/search-ranking-lab && sha256sum subset/passages.jsonl
+15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e  subset/passages.jsonl
+$ stat -c "%y %n" ~/.cache/search-ranking-lab/subset/passages.jsonl artifacts/subset.json artifacts/runs/baseline.trec artifacts/runs/baseline.json
+2026-12-04 10:05:54.520332652 +0900 ~/.cache/search-ranking-lab/subset/passages.jsonl
+2026-12-04 11:09:43.396346300 +0900 artifacts/subset.json
+2026-12-05 14:37:14.452181900 +0900 artifacts/runs/baseline.trec
+2026-12-05 14:37:14.485293600 +0900 artifacts/runs/baseline.json
+$ uv run python -c "from eval.table import rows; print(*(mean for _, _, mean in rows()))"
+{'ndcg@10': 0.34009054994525295, 'recall@100': 0.609851025343983, 'mrr@10': 0.3870854758178702}
+```
+
+**`make rebuild`를 한 번 실행한 기록**
+
+내려가 있던 OpenSearch를 띄우는 것부터 시작해 끝까지 한 번에 성공했다(종료 코드 0). 걸린 시간은 모두 29.0초이고, 단계별로는 부분집합 11.6초, 색인 8.8초, 검색 1.0초다. 모두 `time`의 real 값이고, 임시 N의 부분집합(112,601문단)과 OpenSearch 3.10.1(아래 목록 파일의 `opensearch`)로 이 PC에서 한 번 잰 값이다. 서버를 띄우는 데 걸린 시간은 따로 재지 않았다.
+
+| 단계 | 명령 | 걸린 시간 (real) | 산출물과 해시 |
+|---|---|---|---|
+| 부분집합 | `make subset` | 11.6초 | `~/.cache/search-ranking-lab/subset/passages.jsonl` `15b511b1…`, 목록 파일 `artifacts/subset.json` `e849a364…` |
+| 색인 | `make index` | 8.8초 | 색인 `baseline`(문서 112,601개, uuid `rHYTszr-SbOpZp-p_Zq44A`). 색인에는 해시를 잴 파일이 없어서 문서 수와 uuid를 적는다. uuid는 색인을 만들 때마다 새로 정해지므로 대조할 값이 아니다 |
+| 검색 | `make search` | 1.0초 | `artifacts/runs/baseline.trec` `de30cdd5…`, 목록 파일 `artifacts/runs/baseline.json` `47bd06ed…` |
+
+```
+$ time make rebuild; echo "종료 코드 $?"
+떴다: http://127.0.0.1:9200
+time make --no-print-directory subset
+uv run python -m corpus.subset
+{
+  "output": "subset/passages.jsonl",
+  "sha256": "15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e",
+  "n": 100000,
+  "seed": 2026,
+  "inputs": {
+    "docs-0.jsonl.gz": "c56a31883a291504aa9c97968fb7a5fbcc9ea1099ee1810200249e1afb7fc55d",
+    "docs-1.jsonl.gz": "fecd2886124e78c3aa87c59604ac9909c23165415c70a96f4edb95677b5ed0cd",
+    "docs-2.jsonl.gz": "93e90d098d78f50a9e76dd2e64608d65e0563787954f848da9b04286f81b75d9",
+    "qrels.miracl-v1.0-ko-dev.tsv": "88827ccc5b64e531b25f70eef30202d33daa9bfa3ac8cceadf5cdbd5ca5034df",
+    "qrels.miracl-v1.0-ko-train.tsv": "7719e296a61f599a64fd102f62a1ce0d257199c8da2aca90e1c66ddcb9644a93"
+  },
+  "passages": {
+    "corpus": 1486752,
+    "judged": 12601,
+    "subset": 112601
+  },
+  "qrels": {
+    "qrels.miracl-v1.0-ko-dev.tsv": {
+      "queries": 213,
+      "judgments": 3057,
+      "relevant": 547
+    },
+    "qrels.miracl-v1.0-ko-train.tsv": {
+      "queries": 868,
+      "judgments": 12767,
+      "relevant": 1973
+    }
+  }
+}
+
+real	0m11.556s
+user	0m10.040s
+sys	0m0.630s
+time make --no-print-directory index
+uv run python -m search.index queries/opensearch/index/baseline.json
+색인 baseline: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 8.3초
+
+real	0m8.825s
+user	0m0.769s
+sys	0m0.124s
+time make --no-print-directory search
+uv run python -m search.run queries/opensearch/search/baseline.json
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 0.5초
+
+real	0m1.010s
+user	0m0.074s
+sys	0m0.085s
+cd ~/.cache/search-ranking-lab && sha256sum subset/passages.jsonl
+15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e  subset/passages.jsonl
+sha256sum artifacts/runs/baseline.trec
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  artifacts/runs/baseline.trec
+
+real	0m29.016s
+user	0m14.081s
+sys	0m2.086s
+종료 코드 0
+```
+
+**다시 만든 산출물과 `make eval`의 비교**
+
+- 목록 파일 두 개가 커밋된 것과 같다(`git diff --exit-code artifacts/`의 종료 코드 0). 부분집합 파일과 검색 결과 파일의 해시는 목록 파일에 적힌 값(`sha256`, 아래 두 번째 출력)과 같고, 목록 파일에 적힌 입력 파일(말뭉치 세 파일, 정답 두 파일, 질의 파일, 색인 설정, 검색 질의, 부분집합의 목록 파일)의 해시도 그대로다.
+- 네 파일의 수정 시각이 이번 실행의 시각으로 바뀌었다. 같은 해시는 파일을 건너뛰어서가 아니라 다시 써서 나온 것이다.
+- 색인은 `make index`가 지우고 새로 만들었고(`search/index.py`가 만들기 전에 `DELETE`를 보낸다), 상태는 green, 문서는 112,601개다.
+- `make rebuild` 뒤에 실행한 `make eval`의 표가 커밋된 README와 같고(`git diff --exit-code README.md`의 종료 코드 0), 반올림하지 않은 세 지표의 값도 실행하기 전과 같다.
+
+```
+$ git status --short
+ M Makefile
+$ git diff --exit-code artifacts/; echo "종료 코드 $?"
+종료 코드 0
+$ sha256sum artifacts/subset.json artifacts/runs/baseline.trec artifacts/runs/baseline.json
+e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7  artifacts/subset.json
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  artifacts/runs/baseline.trec
+47bd06edbeec61be3803dc1b11906ab95d63f2f4fae3d8b42faf9c5dadc8c26f  artifacts/runs/baseline.json
+$ stat -c "%y %n" ~/.cache/search-ranking-lab/subset/passages.jsonl artifacts/subset.json artifacts/runs/baseline.trec artifacts/runs/baseline.json
+2026-12-05 16:07:33.114962599 +0900 ~/.cache/search-ranking-lab/subset/passages.jsonl
+2026-12-05 16:07:33.628902300 +0900 artifacts/subset.json
+2026-12-05 16:07:42.950247500 +0900 artifacts/runs/baseline.trec
+2026-12-05 16:07:42.987806900 +0900 artifacts/runs/baseline.json
+$ curl -s 'http://127.0.0.1:9200/_cat/indices/baseline?v&h=health,index,uuid,pri,rep,docs.count'
+health index    uuid                   pri rep docs.count
+green  baseline rHYTszr-SbOpZp-p_Zq44A   1   0     112601
+$ make eval
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 | 0.6099 | 0.3871 | 임시 N = 100,000으로 잰 값 |
+$ git diff --exit-code README.md; echo "종료 코드 $?"
+종료 코드 0
+$ sha256sum README.md
+73a807dca4d9a79b9aa5f047f414579c74c0efca0f0ae51279c1c3ad13d23e73  README.md
+$ uv run python -c "from eval.table import rows; print(*(mean for _, _, mean in rows()))"
+{'ndcg@10': 0.34009054994525295, 'recall@100': 0.609851025343983, 'mrr@10': 0.3870854758178702}
+```
+
+목록 파일에 적힌 산출물의 해시와 OpenSearch의 판이다.
+
+```
+$ jq -c "{output, sha256}" artifacts/subset.json artifacts/runs/baseline.json
+{"output":"subset/passages.jsonl","sha256":"15b511b1efaa531952e64e5468952bb5ea46576ec96cbdf7c36f8dbac3ee3f5e"}
+{"output":"artifacts/runs/baseline.trec","sha256":"de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5"}
+$ jq -c .opensearch artifacts/runs/baseline.json
+{"version":"3.10.1","lucene":"10.6.0"}
+```
+
+**0단계의 완료 검사 (검사 1 · 2 · 3 · 5 · 6)**
+
+`make rebuild`와 `make eval`을 실행한 뒤, OpenSearch가 떠 있는 상태에서 검사 파일별로 실행했다. 파일과 검사의 대응은 다음과 같다. 검사 2는 위의 `make eval`과 `git diff`도 보인다. 검사 4는 비교할 줄이 생기는 1단계부터 적용한다(계획 3절).
+
+| 검사 | 파일 |
+|---|---|
+| 1. 지표 코드와 손으로 계산한 예제 | `eval/test_metrics.py` |
+| 2. `make eval`로 결과 표가 다시 나온다 | `eval/test_table.py`의 첫 번째 검사 |
+| 3. `make eval`을 두 번 실행했을 때 지표 값이 같다 | `eval/test_table.py`의 세 번째 검사. 새 프로세스 두 개에서 표의 값을 계산해 비교하고, README를 쓰는 부분은 실행하지 않는다(범위는 이슈 #6의 기록). 실제로 `make eval`을 실행한 것은 위의 비교다 |
+| 5. 공개 평가 도구와 값이 일치한다 | `eval/test_public_tool.py` |
+| 6. `queries/README.md`의 파일 목록과 실제 파일 목록이 일치한다 | `search/test_queries_readme.py` |
+
+```
+$ uv run pytest -v eval/test_metrics.py eval/test_table.py eval/test_public_tool.py search/test_queries_readme.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- <저장소>/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: <저장소>
+configfile: pyproject.toml
+collecting ... collected 17 items
+
+eval/test_metrics.py::test_single_relevant_passage_at_rank_3 PASSED      [  5%]
+eval/test_metrics.py::test_relevant_passage_outside_top_10 PASSED        [ 11%]
+eval/test_metrics.py::test_fewer_than_10_results PASSED                  [ 17%]
+eval/test_metrics.py::test_several_relevant_passages PASSED              [ 23%]
+eval/test_metrics.py::test_non_relevant_and_unjudged_passages_in_results PASSED [ 29%]
+eval/test_metrics.py::test_more_relevant_passages_than_k PASSED          [ 35%]
+eval/test_metrics.py::test_query_without_relevant_passages PASSED        [ 41%]
+eval/test_metrics.py::test_evaluate_returns_per_query_values_and_means PASSED [ 47%]
+eval/test_metrics.py::test_evaluate_counts_query_without_results_as_zero PASSED [ 52%]
+eval/test_table.py::test_readme_has_the_table_that_make_eval_makes PASSED [ 58%]
+eval/test_table.py::test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one PASSED [ 64%]
+eval/test_table.py::test_table_values_are_the_same_in_two_new_processes_and_read_only_repository_files PASSED [ 70%]
+eval/test_public_tool.py::test_evaluate_matches_public_tool PASSED       [ 76%]
+eval/test_public_tool.py::test_baseline_run_file_matches_public_tool PASSED [ 82%]
+search/test_queries_readme.py::test_file_not_listed_in_readme_is_reported PASSED [ 88%]
+search/test_queries_readme.py::test_listed_file_that_does_not_exist_is_reported PASSED [ 94%]
+search/test_queries_readme.py::test_queries_readme_matches_actual_files PASSED [100%]
+
+============================== 17 passed in 2.41s ==============================
+```
+
+**전체 검사와 타입 검사**
+
+0단계 검사 다음에 `make opensearch-stop`으로 서버를 내렸고(출력 「내렸다」), 코드 검토의 지적을 고친 뒤 서버가 내려간 상태에서 다시 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks
+collected 48 items
+
+eval/test_metrics.py .........                                           [ 18%]
+eval/test_public_tool.py ..                                              [ 22%]
+eval/test_run_file.py .......                                            [ 37%]
+eval/test_table.py ...                                                   [ 43%]
+corpus/test_data_counts.py ...                                           [ 50%]
+corpus/test_subset.py .........                                          [ 68%]
+search/test_index.py .                                                   [ 70%]
+search/test_queries_readme.py ...                                        [ 77%]
+search/test_run.py .                                                     [ 79%]
+checks/test_public_text.py ..........                                    [100%]
+
+============================== 48 passed in 2.86s ==============================
+uv run mypy eval corpus search checks
+Success: no issues found in 21 source files
+```
+
+**확인하지 못한 것과 기록해 둘 것**
+
+- `make rebuild`는 원본 파일이 `~/.cache/search-ranking-lab/`에 옮겨져 있고 OpenSearch 배포본이 설치되어 있다고 가정한다. 원본을 내려받거나 배포본을 설치하는 일은 하지 않는다. 원본이 없는 곳에서 어떻게 끝나는지는 확인하지 못했다.
+- 실제 `make rebuild`에서 중간 단계가 실패하는 경우는 확인하지 못했다. 실패하면 멈춘다는 것은 위의 임시 Makefile에서만 보았다.
+- 서버가 이미 떠 있을 때 `make rebuild`가 그 서버를 그대로 쓰는 경로는 확인하지 못했다. 이번 실행은 서버가 내려간 상태에서 시작했다. `make opensearch-start`만 따로 실행했을 때 「이미 떠 있다」로 끝난 것은 이슈 #4의 기록에 있다.
+- 다시 만들기 전 색인의 uuid는 서버가 내려가 있어서 확인하지 못했다.
