@@ -1914,6 +1914,43 @@ $ PYTHONPATH=. uv run python <임시 폴더>/probe.py   # 위의 두 경우를 �
 # 하나짜리 머리글에서도 끊으면: ['### 이슈 #9: CPU 임베딩 시간 측정, 임베딩 모델 선정, N 확정']
 ```
 
+**남은 1단계 티켓의 완료 조건**
+
+이슈 #10의 본문에 완료 조건이 없어서, 구현을 마친 뒤에 같은 세션이 조건을 쓰고 상자를 채웠다. GitHub의 수정 기록으로는 이슈 #9의 본문도 닫히기 1초 전에 고쳐졌다. 남은 1단계 티켓(#11 ~ #17)의 본문도 같은 자리표시였으므로, 구현하기 전에 조건을 정해 두었다. 이 세션이 초안을 쓰고 사용자가 승인했다(2026-12-05). 본문에 What to build와 완료 조건을 넣고, 라벨을 `needs-triage`에서 `ready-for-agent`로 바꾸었다.
+
+- 사용자가 승인하며 정한 것: #15에서 결합하는 벡터 쪽 입력을 #13(PyTorch)에서 #14(ONNX Runtime)로 바꾸고, GitHub의 의존 관계도 #12 · #13에서 #12 · #14로 바꾸었다. 1 · 2단계 뒤에는 임베딩을 ONNX Runtime으로 고정하므로(계획 3절), 뒤의 단계가 이 결합 결과를 쓸 때 PyTorch 임베딩이 필요 없게 하려는 것이다. 이 근거는 초안을 쓰며 한 추론이다.
+- 사용자가 더한 것: #13의 완료 조건에 「벡터 줄의 직전 줄은 기준선으로 두고 실험 설정 파일에 적는다」를 넣었다.
+- 계획이 정하지 않아 초안이 고른 것: #11은 줄마다 비교할 직전 줄을 실험 설정 파일에 적는다. #14와 #16은 지연 시간을 `make eval`이 다시 쓰는 결과 표 밖의 별도 표에 둔다. RRF 상수의 값은 출처를 확인하지 못해서 #15에 숫자를 적지 않고 「기본값과 그 출처를 기록한다」로 썼다.
+- 2단계 티켓(#18 ~ #24)의 본문은 아직 자리표시다.
+
+본문 파일마다 `checks.public_text issue`를 통과한 뒤에 올렸다. 의존 관계는 데이터베이스 id로 바꾸었다(#14는 6770434510, #13은 6770433885).
+
+```
+$ for n in 11 12 13 14 15 16 17; do uv run python -m checks.public_text issue <임시 폴더>/tickets/$n.md && gh issue edit $n --body-file <임시 폴더>/tickets/$n.md --remove-label needs-triage --add-label ready-for-agent; done
+https://github.com/procloudkim/2026-search-ranking-lab/issues/11
+(… #12 ~ #16 …)
+https://github.com/procloudkim/2026-search-ranking-lab/issues/17
+$ gh api --method POST repos/procloudkim/2026-search-ranking-lab/issues/15/dependencies/blocked_by -F issue_id=6770434510 --jq '.number'
+15
+$ gh api --method DELETE repos/procloudkim/2026-search-ranking-lab/issues/15/dependencies/blocked_by/6770433885 --jq '.number'
+15
+```
+
+GitHub에서 다시 받아 확인했다. 라벨과 의존 관계(원격 차단)는 아래와 같다. 받은 본문을 올린 파일과 앞뒤 공백을 빼고 비교했을 때 일곱 개 모두 같았다(받은 본문의 끝에 빈 줄이 하나 더 있다). 자리표시 본문이 남은 열린 이슈는 2단계의 일곱 개다.
+
+```
+#11 라벨 ready-for-agent, 원격 차단 6
+#12 라벨 ready-for-agent, 원격 차단 10,11
+#13 라벨 ready-for-agent, 원격 차단 10,11
+#14 라벨 ready-for-agent, 원격 차단 13
+#15 라벨 ready-for-agent, 원격 차단 12,14
+#16 라벨 ready-for-agent, 원격 차단 15
+#17 라벨 ready-for-agent, 원격 차단 14,16
+#11 같음 / #12 같음 / #13 같음 / #14 같음 / #15 같음 / #16 같음 / #17 같음
+$ gh issue list --state open --limit 40 --json number,body --jq '[.[] | select(.body|test("완료 조건은 앞 단계가 끝난 뒤")) | .number]'
+[24,23,22,21,20,19,18]
+```
+
 **전체 검사와 타입 검사**
 
 이 절을 쓴 뒤에 실행했다.
@@ -1941,7 +1978,7 @@ checks/test_log.py ..                                                    [ 76%]
 checks/test_public_text.py ..........                                    [ 96%]
 embed/test_speed.py ..                                                   [100%]
 
-============================== 52 passed in 1.53s ==============================
+============================== 52 passed in 1.50s ==============================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 25 source files
 ```
