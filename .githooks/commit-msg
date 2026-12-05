@@ -1,0 +1,3 @@
+#!/bin/sh
+# 커밋 메시지에 개인 경로, 저장소의 절대 경로, 호스트 이름이 있으면 커밋을 막는다(AGENTS.md).
+exec uv run python -m checks.public_text commit "$1"

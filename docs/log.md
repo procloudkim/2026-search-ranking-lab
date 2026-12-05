@@ -732,3 +732,35 @@ $ curl -s 'http://127.0.0.1:9200/_cluster/health?wait_for_status=green&timeout=3
 - 다른 모듈에서 가져다 쓰는 `search/index.py`의 `_request`를 `request`로 이름을 바꾸었다.
 - 검사 5의 두 검사가 같은 대조 코드를 쓰도록 도움 함수 하나로 묶었다.
 - 이 절에 출력 없이 문장으로만 적었던 것(걸린 시간, 색인의 uuid, red에서 green, 구현 전의 실패)의 출력을 넣고, 100건보다 적은 질의 23개 모두에서 결과가 잘리지 않았음을 확인해 적었다. 계획 4.1절 21 · 22번의 문장을 잰 범위에 맞게 좁혔다.
+
+### 회고: 검사를 기억에 기대지 않게 바꾼 것
+
+이슈 #5 세션의 회고(`/retro`)에서 사용자가 네 가지를 적용하도록 정했다(2026-12-05). 이 세션의 실수는 모두 기억에 기댄 확인에서 나왔다. 닫는 댓글 파일이 없는 채로 이슈 #5를 닫았고(댓글은 닫은 뒤에 따로 달았다), 공개 글의 규칙을 손으로 `grep`했으며, 작업 기록의 문장이 잰 범위를 넘는다는 지적이 코드 검토에서 다시 나왔다.
+
+| 바꾼 것 | 하는 일 |
+|---|---|
+| `docs/agents/issue-tracker.md` | 이슈의 댓글과 닫는 댓글을 파일로 쓰고, `checks.public_text`로 검사한 뒤 `--body-file`로 단다. 파일이 없거나 규칙에 걸리면 닫기까지 가지 않는다 |
+| `checks/public_text.py`와 그 검사 | `AGENTS.md`의 공개 글 규칙(주장의 경계를 넘는 낱말, 일자리에 관한 낱말, 개인 경로, 저장소의 절대 경로, 호스트 이름)을 규칙마다 `AGENTS.md`가 정한 범위에서 검사한다. `make test`가 README와 `docs/`를 검사한다. 이 PC의 저장소 경로와 호스트 이름은 파일에 적지 않고 실행할 때 알아낸다 |
+| `.githooks/pre-commit`, `.githooks/commit-msg` | 커밋 전에 `make test`와 `make typecheck`를 실행하고, 커밋 메시지를 검사한다. `git config core.hooksPath .githooks`로 이 저장소에 연결했다 |
+| `.github/workflows/check.yml` | 첫 push 뒤에 OpenSearch 없이 `make test typecheck`를 실행한다. `actions/checkout`은 v7, `astral-sh/setup-uv`는 v10을 쓴다(2026-12-05에 GitHub API로 본 최신 판의 주 번호). push하기 전이어서 실행해 보지 못했다 |
+| `CODING_STANDARDS.md` | 작업 기록과 계획의 근거 칸을 쓰는 규칙을, 코드 검토의 표준 축이 읽는 한 곳에 둔다 |
+
+각 장치가 막는지 실제로 만들어 확인했다. 확인하는 동안 커밋은 만들어지지 않았다(마지막 커밋이 그대로였다). 이 기록 자체가 검사에 걸리지 않도록, 확인에 쓴 홈 폴더 아래의 경로는 `<홈 폴더 경로>`로, 일자리에 관한 낱말은 `<일자리 낱말>`로 바꾸어 적었다. 규칙의 이름도 처음에는 그 낱말이었는데, 검사의 출력을 옮기면 걸려서 「일자리」로 바꾸었다.
+
+```
+$ uv run python -m checks.public_text issue <임시 폴더>/no-such-comment.md
+FileNotFoundError: [Errno 2] No such file or directory: '<임시 폴더>/no-such-comment.md'
+$ printf '출력은 <홈 폴더 경로>/x에 있다\n' > <임시 폴더>/bad-comment.md
+$ uv run python -m checks.public_text issue <임시 폴더>/bad-comment.md
+bad-comment.md:1: 개인 경로 '<홈 폴더 경로>'
+$ printf '<일자리 낱말>\n' > docs/tmp-check.md; uv run pytest checks -q
+E         Left contains one more item: "docs/tmp-check.md:1: 일자리 '<일자리 낱말>'"
+1 failed, 9 passed in 2.14s
+$ (실패하는 검사 checks/test_tmp_fail.py를 두고) git commit --allow-empty -m "확인"
+========================= 1 failed, 45 passed in 3.92s =========================
+make: *** [Makefile:9: test] Error 1
+$ git commit --allow-empty -m "출력 경로 <홈 폴더 경로>/x"
+COMMIT_EDITMSG:1: 개인 경로 '<홈 폴더 경로>'
+```
+
+세 경우 모두 종료 코드는 1이었고, 임시로 만든 `docs/tmp-check.md`와 `checks/test_tmp_fail.py`는 지웠다. 금지 낱말은 글자 그대로 찾으므로 「운영체제」처럼 다른 뜻의 낱말에도 걸린다. `CODING_STANDARDS.md`가 검토에서 실제로 인용되는지는 다음 코드 검토에서 확인한다.

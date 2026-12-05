@@ -9,7 +9,7 @@ test:
 	uv run pytest
 
 typecheck:
-	uv run mypy eval corpus search
+	uv run mypy eval corpus search checks
 
 subset:
 	uv run python -m corpus.subset

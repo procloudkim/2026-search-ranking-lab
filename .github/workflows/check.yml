@@ -1,0 +1,10 @@
+# OpenSearch 없이 전체 검사와 타입 검사를 실행한다. make test는 서버 없이 통과해야 한다.
+name: check
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - run: make test typecheck
