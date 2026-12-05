@@ -15,7 +15,7 @@
 
 ### Issue tracker
 
-이슈를 읽고 쓸 때는 `docs/agents/issue-tracker.md`의 `gh` 명령을 그대로 쓴다. 이슈는 이 저장소의 GitHub Issues에 있다.
+이슈는 이 저장소의 GitHub Issues에 있고, `gh issue view <번호> --json number,title,body,labels,comments`로 읽는다(`--json`이 없으면 이 저장소에서 실패한다). 쓰고 닫는 명령은 `docs/agents/issue-tracker.md`에 있다.
 
 ### Triage labels
 

@@ -1,4 +1,4 @@
-.PHONY: test typecheck eval rebuild subset embed-speed opensearch-start opensearch-status opensearch-stop index search
+.PHONY: test typecheck eval rebuild subset embed-speed opensearch-start opensearch-status opensearch-stop index search close-issue
 
 # OpenSearch 배포본과 데이터 폴더는 저장소 밖에 둔다(docs/00-PLAN.md 4.1절 14번).
 OPENSEARCH_HOME := $(HOME)/.cache/search-ranking-lab/opensearch/opensearch-3.10.1
@@ -74,3 +74,22 @@ index:
 
 search:
 	uv run python -m search.run queries/opensearch/search/baseline.json
+
+# 이슈 하나를 닫는다(docs/agents/issue-tracker.md). 인자를 받지 않고 아래 폴더의 세 파일을 읽는다:
+# number(이슈 번호), body.md(충족한 완료 조건의 상자만 채운 본문), comment.md(닫는 댓글).
+# 에이전트에게는 정확히 `make close-issue`만 허락하므로, 인자로 다른 명령을 끼워 넣을 수 없다.
+# 본문은 지금의 본문과 상자의 채움 말고는 같아야 한다. 끝나면 세 파일을 지워 다음 이슈에 같은 파일을 쓰지 않게 한다.
+CLOSE_ISSUE := $(HOME)/.cache/search-ranking-lab/close-issue
+
+close-issue: SHELL := /bin/bash
+close-issue:
+	@set -euo pipefail; d=$(CLOSE_ISSUE); n=$$(cat $$d/number); \
+	[[ $$n =~ ^[0-9]+$$ ]] || { echo "number에는 이슈 번호만 적는다: $$n"; exit 1; }; \
+	uv run python -m checks.public_text issue $$d/body.md; \
+	uv run python -m checks.public_text issue $$d/comment.md; \
+	diff -B <(gh issue view $$n --json body --jq .body | sed 's/^- \[x\]/- [ ]/') <(sed 's/^- \[x\]/- [ ]/' $$d/body.md) \
+		|| { echo "body.md가 #$$n의 본문과 상자의 채움 말고도 다르다"; exit 1; }; \
+	gh issue edit $$n --body-file $$d/body.md; \
+	gh issue comment $$n --body-file $$d/comment.md; \
+	gh issue close $$n; \
+	rm $$d/number $$d/body.md $$d/comment.md

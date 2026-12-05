@@ -2203,3 +2203,118 @@ embed/test_speed.py ..                                                   [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 27 source files
 ```
+
+### 회고: 이슈 #11 세션
+
+이슈 #11 세션의 회고(`/retro`)에서 세 가지를 제안했고, 사용자가 모두 적용하도록 정했다(2026-12-05). 이슈를 닫는 방법은 두 안(Makefile 대상과 허용 규칙 하나, 사용자가 직접 실행) 가운데 사용자가 앞의 것을 골랐다.
+
+| 바꾼 것 | 하는 일 |
+|---|---|
+| `docs/00-PLAN.md` 9절 4번, `CODING_STANDARDS.md` | 이 세션은 `docs/log.md`의 이슈 #11 절을 쓰기 전에 코드 검토를 실행했다. 표준 축 검토자는 검토 기준이 작업 기록과 계획 4절에 적용되는데 이번 변경은 둘 다 건드리지 않는다고 적고 넘어갔다. 커밋(e486cee) 뒤의 점검에서 이 절의 문장 세 개가 나왔다. 명세 축 검토자의 보고(CI가 Python의 판을 고정하지 않는다)를 확인하지 않고 옮긴 문장, 코드를 고치기 전에 받은 출력(표를 계산하며 연 파일), 명령 없이 옮긴 값(`random.choices`로 낸 구간)이다. 커밋 22db6ab에서 출력을 붙였다. 세 문장은 모두 검토가 끝난 뒤에 쓰거나 받은 것이어서, 절을 먼저 쓰는 것만으로는 잡히지 않는다. 그래서 9절 4번에 「`docs/log.md`의 절까지 쓴 뒤 검토한다」와 「검토의 지적을 반영했으면 반영하기 전에 받은 출력을 다시 받고 표준 축 하나로 작업 기록의 변경을 다시 검토한다」를 넣었다. 검토 기준에는 「검토하는 변경에 그 이슈의 절이 없으면 첫 지적으로 적는다」를 넣었다 |
+| `Makefile`의 `close-issue`, `docs/agents/issue-tracker.md`, 로컬 설정 | 완료 조건 5의 닫는 명령(`uv run python -m checks.public_text issue … && gh issue comment 11 … && gh issue close 11`)을 auto 모드의 권한 분류기가 거부했다. 이 PC에는 허용 규칙이 하나도 없었다. 이제 이슈는 `make close-issue`로 닫는다. 이 대상은 인자를 받지 않고 `~/.cache/search-ranking-lab/close-issue/`의 세 파일(번호, 본문, 댓글)을 읽는다. 두 글을 공개 글 검사에 넣고, 본문이 지금의 본문과 상자의 채움 말고도 다르면 멈춘 뒤, 본문을 바꾸고 댓글을 달고 닫고 세 파일을 지운다. 허용 규칙은 커밋되지 않는 `.claude/settings.local.json`(전역 git ignore에 들어 있다)에 `Bash(make close-issue)` 하나만 있다 |
+| `AGENTS.md` | 이 세션의 첫 이슈 읽기 명령(`gh issue view 11 --comments`)이 이슈 #10 세션과 같은 오류로 실패했다. 이슈 #10의 회고에서 안내 줄을 「그 문서의 명령을 그대로 쓴다」로 바꾸었는데, 이 세션은 그 문서를 읽는 명령과 같은 줄에서 이슈를 읽었다. 그래서 읽는 명령 자체를 `AGENTS.md`에 적었다 |
+
+**허용 규칙을 인자 없는 한 명령으로 좁힌 이유**
+
+사용자가 처음 고른 안은 `Bash(make close-issue:*)`였다. 이 규칙은 뒤에 붙는 인자를 모두 허용하는데, make는 인자만으로 다른 명령을 실행할 수 있다. 아래는 GNU Make 4.3에서 빈 Makefile(`-f /dev/null`)에 인자로 대상을 넣어 실행한 출력이다. 그래서 인자를 받지 않는 정확한 규칙으로 좁히고, 이슈 번호와 두 글은 파일로 받게 했다. 번호 파일도 숫자만 받는다.
+
+```
+$ make --version | head -1
+GNU Make 4.3
+$ make -f /dev/null --eval='x: ; @echo make 인자로 넣은 명령이 실행됨' x
+make 인자로 넣은 명령이 실행됨
+```
+
+Claude Code의 권한 문서(https://code.claude.com/docs/en/permissions, https://code.claude.com/docs/en/permission-modes)에서 근거로 삼은 문장이다. 이 세션의 서브에이전트가 문서를 읽고 옮긴 것이며, 직접 받지는 않았다. 앞의 것은 이어 붙인 명령의 처리이고, 뒤의 것은 허용 규칙에 맞는 호출을 auto 모드가 다루는 방식이다. 아래의 확인에서 `make close-issue`는 거부되지 않고 실행되었다.
+
+- "Every subcommand must be allowed for a compound command to run without a prompt"
+- "Actions matching your [allow, ask, or deny rules] resolve immediately apart from cases such as these"
+
+**`make close-issue`가 원격을 바꾸기 전에 멈추는지**
+
+세 파일을 잘못 둔 세 경우를 실행했다. 세 경우 모두 원격을 바꾸기 전에 멈추었고, 이슈 #11은 열린 채로 상자가 비어 있었다. 본문 파일은 `gh issue view 11 --json body --jq .body`로 받은 본문에서 상자 다섯 개를 채운 것이고, 댓글 파일은 공개 글 검사를 통과한 닫는 댓글이다.
+
+```
+(number에 "11; echo 끼워넣은 명령이 실행됨"을 적었다)
+$ make close-issue; echo "종료 코드 $?"
+number에는 이슈 번호만 적는다: 11; echo 끼워넣은 명령이 실행됨
+make: *** [Makefile:86: close-issue] Error 1
+종료 코드 2
+(number에 11을 적고, body.md 끝에 줄 하나를 더했다)
+$ make close-issue; echo "종료 코드 $?"
+18a19,20
+> 
+> - 본문에 몰래 더한 줄
+body.md가 #11의 본문과 상자의 채움 말고도 다르다
+make: *** [Makefile:86: close-issue] Error 1
+종료 코드 2
+(body.md를 되돌리고 number를 지웠다)
+$ make close-issue; echo "종료 코드 $?"
+cat: ~/.cache/search-ranking-lab/close-issue/number: No such file or directory
+make: *** [Makefile:86: close-issue] Error 1
+종료 코드 2
+$ gh issue view 11 --json state,body --jq '.state, ([.body | split("\n")[] | select(startswith("- ["))] | map(.[0:5]) | join(" "))'
+OPEN
+- [ ] - [ ] - [ ] - [ ] - [ ]
+```
+
+그 뒤 number에 11을 다시 적고 이슈 #11을 닫았다. 상자 다섯 개가 채워졌고, 댓글이 하나 달렸으며, 세 파일이 지워졌다.
+
+```
+$ make close-issue; echo "종료 코드 $?"
+https://github.com/procloudkim/2026-search-ranking-lab/issues/11
+https://github.com/procloudkim/2026-search-ranking-lab/issues/11#issuecomment-7436276163
+✓ Closed issue #11 ([1단계] 신뢰구간(paired bootstrap) 코드와 표의 두 칸 (검사 4))
+종료 코드 0
+$ ls -A ~/.cache/search-ranking-lab/close-issue | wc -l
+0
+$ gh issue view 11 --json state,body,comments --jq '.state, ([.body | split("\n")[] | select(startswith("- ["))] | map(.[0:5]) | join(" ")), (.comments | length)'
+CLOSED
+- [x] - [x] - [x] - [x] - [x]
+1
+```
+
+**확인하지 못한 것과 하지 않은 것**
+
+- 본문 비교는 줄 머리의 `- [x]`를 `- [ ]`로 바꾼 뒤 빈 줄의 차이를 무시하고(`diff -B`) 비교한다. 위에서 확인한 것은 줄을 더한 경우 하나다. 상자 칸 안에서 글자를 바꾸는 경우는 실행해 보지 않았다.
+- 댓글을 단 뒤 닫기가 실패하면 세 파일이 남는다. 그 상태에서 다시 실행하면 댓글이 한 번 더 달린다.
+- 이 PC의 `gh`는 2.45.0이다. 더 새 판에서는 `--json` 없는 `gh issue view`가 실패하지 않을 수도 있지만 확인하지 못했다. `gh`를 올리는 것은 사용자가 정한다.
+- 제안하지 않은 것: 구현 뒤에 쓴 검사가 잘못된 구현을 잡는지 보려고 구현을 일부러 망가뜨리는 스크립트를, 이슈 #6에 이어 이 세션도 저장소 밖에 임시로 만들었다. 저장소에 도구로 넣으면 설명해야 할 코드가 늘어서(원칙 7) 넣지 않았다. 작업 기록 검사(`checks/test_log.py`)는 절을 쓰는 도중에 실패한다(`$ make test` 줄을 먼저 적어야 한다). 실패 메시지가 절의 머리글을 알려 주어 바로 고칠 수 있었다.
+
+```
+$ gh --version | head -1
+gh version 2.45.0 (2025-07-18 Ubuntu 2.45.0-1ubuntu0.3)
+```
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 63 items
+
+eval/test_bootstrap.py ......                                            [  9%]
+eval/test_metrics.py .........                                           [ 23%]
+eval/test_public_tool.py ..                                              [ 26%]
+eval/test_run_file.py .......                                            [ 38%]
+eval/test_table.py ........                                              [ 50%]
+corpus/test_data_counts.py ...                                           [ 55%]
+corpus/test_subset.py .........                                          [ 69%]
+search/test_index.py .                                                   [ 71%]
+search/test_queries_readme.py ...                                        [ 76%]
+search/test_run.py .                                                     [ 77%]
+checks/test_log.py ..                                                    [ 80%]
+checks/test_public_text.py ..........                                    [ 96%]
+embed/test_speed.py ..                                                   [100%]
+
+============================== 63 passed in 4.02s ==============================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 27 source files
+```
