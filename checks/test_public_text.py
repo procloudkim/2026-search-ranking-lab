@@ -1,5 +1,6 @@
 """공개 글의 규칙(AGENTS.md)을 검사하는 코드의 검사."""
 
+import re
 import socket
 from pathlib import Path
 
@@ -51,6 +52,10 @@ def test_local_rule_joins_the_lines_of_the_file_outside_the_repository(tmp_path:
     assert rule is not None and [match.group() for match in rule.finditer("가나다 ABC 라마")] == ["가나다", "ABC"]
     words.write_text("\n", encoding="utf-8")
     assert local_rule(words) is None  # 빈 파일이 모든 글에 맞는 빈 정규식이 되지 않게 한다
+    # 끝이 역슬래시인 줄이 다음 줄과 이어져 다른 정규식이 되지 않고, 오류로 멈춘다
+    words.write_text("가나다\\\n라마\n", encoding="utf-8")
+    with pytest.raises(re.error):
+        local_rule(words)
 
 
 def test_repository_readme_and_docs_follow_the_rules() -> None:

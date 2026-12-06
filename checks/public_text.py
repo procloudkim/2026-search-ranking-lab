@@ -32,7 +32,8 @@ def local_rule(path: Path) -> re.Pattern[str] | None:
     if not path.exists():
         return None
     patterns = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return re.compile("|".join(patterns)) if patterns else None
+    # 줄마다 묶어서, 한 줄의 끝(예: 역슬래시)이 다음 줄과 이어져 다른 정규식이 되지 않게 한다
+    return re.compile("|".join(f"(?:{pattern})" for pattern in patterns)) if patterns else None
 
 
 _LOCAL = local_rule(LOCAL_WORDS)

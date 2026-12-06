@@ -5860,3 +5860,41 @@ embed/test_vectors.py ........                                           [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 30 source files
 ```
+
+**검토로 고친 것**
+
+- `checks/public_text.py`: 낱말 파일의 줄을 `|`로 그냥 이어 붙이면, 끝이 역슬래시인 줄이 다음 줄과 이어져 다른 정규식이 된다. 줄마다 `(?:…)`로 묶어, 그런 줄이 있으면 정규식 오류로 멈추게 했다. `checks/test_public_text.py`에 그 경우를 더했다. 파일이 없으면 범주를 건너뛰는 것은 그대로 두었다. 낱말 목록을 저장소에 두지 않는 것이 이 변경의 목적이어서, CI와 새로 내려받은 곳에서는 그 범주를 검사하지 못한다.
+- `docs/00-PLAN.md` 3절: 1단계의 「상태」 칸에서 빠진 실패 사례(이슈 #25)와 평가 출력 개선 2회차(이슈 #28)를 더했다.
+
+고친 뒤에 다시 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 94 items
+
+eval/test_bootstrap.py ......                                            [  6%]
+eval/test_metrics.py .........                                           [ 15%]
+eval/test_probes.py ....x...                                             [ 24%]
+eval/test_public_tool.py ......                                          [ 30%]
+eval/test_run_file.py .......                                            [ 38%]
+eval/test_table.py .........                                             [ 47%]
+corpus/test_data_counts.py ...                                           [ 51%]
+corpus/test_subset.py .........                                          [ 60%]
+search/test_index.py ......                                              [ 67%]
+search/test_queries_readme.py ...                                        [ 70%]
+search/test_run.py ......                                                [ 76%]
+checks/test_log.py ..                                                    [ 78%]
+checks/test_public_text.py ..........                                    [ 89%]
+embed/test_speed.py ..                                                   [ 91%]
+embed/test_vectors.py ........                                           [100%]
+
+======================== 93 passed, 1 xfailed in 13.11s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```
