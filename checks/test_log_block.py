@@ -31,16 +31,19 @@ def test_fence_is_longer_than_any_backtick_run_and_secret_env_values_are_masked(
     # 해시처럼 긴 문자열은 비밀값이 아니므로 그대로 둔다
     # URL의 사용자 정보(사용자:비밀번호@)도 가린다
     sha = "a" * 64
-    command = f"printf '```\\n````\\n%s\\n%s\\n' \"$LAB_TOKEN\" \"$DB_PASSWD\"; echo {sha} https://u:p4ss@example.org/x"
+    # 콜론이 없는 토큰(https://토큰@호스트)과, 비밀번호 안의 @도 가린다. 경로 뒤의 @는 사용자 정보가 아니다
+    urls = "https://u:p4@ss@example.org/x https://ghp_abc123@github.com/r https://example.org/a@b"
+    command = f"printf '```\\n````\\n%s\\n%s\\n' \"$LAB_TOKEN\" \"$DB_PASSWD\"; echo {sha} {urls}"
     done = subprocess.run(
         [sys.executable, "-m", "checks.log_block", command],
         cwd=REPO, capture_output=True, text=True,
         env={**os.environ, "LAB_TOKEN": "s3cr3t-value-123", "DB_PASSWD": "hunter2-hunter2"},
     )
     assert done.returncode == 0
+    masked = "https://<비밀값>@example.org/x https://<비밀값>@github.com/r https://example.org/a@b"
     assert done.stdout == (
         "`````\n"
-        f"$ printf '```\\n````\\n%s\\n%s\\n' \"$LAB_TOKEN\" \"$DB_PASSWD\"; echo {sha} https://<비밀값>@example.org/x\n"
-        f"```\n````\n<비밀값>\n<비밀값>\n{sha} https://<비밀값>@example.org/x\n"
+        f"$ printf '```\\n````\\n%s\\n%s\\n' \"$LAB_TOKEN\" \"$DB_PASSWD\"; echo {sha} {masked}\n"
+        f"```\n````\n<비밀값>\n<비밀값>\n{sha} {masked}\n"
         "`````\n"
     )
