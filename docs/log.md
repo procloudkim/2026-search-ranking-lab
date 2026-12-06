@@ -6518,3 +6518,112 @@ embed/test_vectors.py ........                                           [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 32 source files
 ```
+
+**S1 ~ S4: 결합 코드 (측정 전에 커밋한다)**
+
+- `search/fuse.py`: `rrf`가 문단마다 입력별 1 / (k + 순위)를 분수로 더하고, 점수의 내림차순, 같으면 문단 ID의 오름차순으로 놓아 결과 건수에서 자른다. 순위는 1부터 세고, 입력의 상위 건수 밖의 문단은 그 입력에서 0을 받는다. `main`은 입력 파일의 해시를 그 목록 파일과 대조해 다르면 멈추고, `artifacts/runs/<설정 파일 이름>.trec`과 목록 파일(결과 해시, 설정 파일과 입력 파일의 해시, k · depth · size)을 쓴다.
+- `search/rrf.toml`: 입력(nori, ONNX Runtime 벡터), k = 60, 입력마다 100건, 결과 100건. k의 출처를 주석에 옮겼다.
+- `Makefile`: `make fuse`.
+- `search/test_fuse.py`: 손으로 계산한 예제(한쪽에만 있는 문단, 한쪽에 결과가 없는 질의, 점수가 같아 문단 ID로 놓이는 문단, 받는 건수와 결과 건수), 순위를 1부터 세는지(1부터 세면 두 점수가 정확히 같아지는 예제), 산출물과 목록 파일, 입력 해시가 다를 때 멈추는지를 본다.
+
+검사를 먼저 써서 실패를 보았다.
+
+```
+$ uv run pytest search/test_fuse.py -q -p no:cacheprovider 2>&1 | grep -E "^E +|ImportError|passed|failed|error" | head -4
+ImportError while importing test module '<저장소>/search/test_fuse.py'.
+E   ImportError: cannot import name 'fuse' from 'search' (<저장소>/search/__init__.py)
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.23s
+```
+
+처음 쓴 손 계산 예제로는 순위를 0부터 세거나 받는 건수를 무시해도 순서가 같았다. 그래서 그 둘을 가르는 예제를 더한 뒤, 코드를 한 곳씩 망가뜨려 검사가 잡는지 보았다. 스크립트는 저장소 밖에 두었다.
+
+```
+$ uv run pytest search/test_fuse.py -v -p no:cacheprovider 2>&1 | grep -E 'PASS|FAIL|passed|failed'; uv run mypy search | tail -1; cat <임시 폴더>/mutate_fuse.sh; bash <임시 폴더>/mutate_fuse.sh
+search/test_fuse.py::test_rrf_matches_a_hand_computed_example PASSED     [ 25%]
+search/test_fuse.py::test_ranks_start_at_one PASSED                      [ 50%]
+search/test_fuse.py::test_make_fuse_writes_the_run_file_and_its_manifest PASSED [ 75%]
+search/test_fuse.py::test_make_fuse_stops_when_an_input_differs_from_its_manifest PASSED [100%]
+============================== 4 passed in 0.20s ===============================
+Success: no issues found in 8 source files
+#!/bin/bash
+# #15: search/fuse.py를 한 곳씩 망가뜨리고 search/test_fuse.py를 돌린 뒤 되돌린다. 저장소 폴더에서 실행한다.
+S=$(dirname "$0")
+cp search/fuse.py "$S/fuse.py.bak"
+run() { uv run pytest search/test_fuse.py -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|passed|failed" | sed 's/ - .*//'; }
+mutate() { echo "== $1"; sed -i "$2" search/fuse.py; cmp -s search/fuse.py "$S/fuse.py.bak" && echo "바뀌지 않음"; run; cp "$S/fuse.py.bak" search/fuse.py; }
+mutate "F1: 같은 점수를 입력에 처음 나온 순서로 둠" 's/key=lambda passage: (-scores\[passage\], passage)/key=lambda passage: -scores[passage]/'
+mutate "F2: 순위를 0부터 셈" 's/\[:depth\], start=1)/[:depth], start=0)/'
+mutate "F3: 받는 건수를 무시함" 's/run.get(query, \[\])\[:depth\]/run.get(query, [])/'
+mutate "F4: 입력 해시를 확인하지 않음" 's/        if file_sha256(path) != recorded:/        if False:/'
+echo "== 되돌린 뒤"; cmp search/fuse.py "$S/fuse.py.bak" && echo "되돌림"; run
+== F1: 같은 점수를 입력에 처음 나온 순서로 둠
+FAILED search/test_fuse.py::test_rrf_matches_a_hand_computed_example
+FAILED search/test_fuse.py::test_ranks_start_at_one
+2 failed, 2 passed in 0.28s
+== F2: 순위를 0부터 셈
+FAILED search/test_fuse.py::test_ranks_start_at_one
+1 failed, 3 passed in 0.28s
+== F3: 받는 건수를 무시함
+FAILED search/test_fuse.py::test_rrf_matches_a_hand_computed_example
+1 failed, 3 passed in 0.26s
+== F4: 입력 해시를 확인하지 않음
+FAILED search/test_fuse.py::test_make_fuse_stops_when_an_input_differs_from_its_manifest
+1 failed, 3 passed in 0.27s
+== 되돌린 뒤
+되돌림
+4 passed in 0.21s
+```
+
+이 커밋까지 실제 검색 결과 파일로 결합을 실행하지 않았다(S7). `artifacts/runs/`에 `rrf.trec`이 없다.
+
+```
+$ ls artifacts/runs/; git status --short
+baseline.json
+baseline.trec
+nori.json
+nori.trec
+vector.json
+vector.trec
+vector_onnx.json
+vector_onnx.trec
+ M Makefile
+?? search/fuse.py
+?? search/rrf.toml
+?? search/test_fuse.py
+```
+
+이 절을 고친 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 124 items
+
+eval/test_bootstrap.py ......                                            [  4%]
+eval/test_metrics.py .........                                           [ 12%]
+eval/test_probes.py ......x....                                          [ 20%]
+eval/test_public_tool.py ......                                          [ 25%]
+eval/test_run_file.py .......                                            [ 31%]
+eval/test_table.py ..............................                        [ 55%]
+corpus/test_data_counts.py ...                                           [ 58%]
+corpus/test_subset.py .........                                          [ 65%]
+search/test_fuse.py ....                                                 [ 68%]
+search/test_index.py ......                                              [ 73%]
+search/test_queries_readme.py ...                                        [ 75%]
+search/test_run.py ......                                                [ 80%]
+checks/test_log.py ..                                                    [ 82%]
+checks/test_log_block.py ..                                              [ 83%]
+checks/test_public_text.py ..........                                    [ 91%]
+embed/test_speed.py ..                                                   [ 93%]
+embed/test_vectors.py ........                                           [100%]
+
+======================= 123 passed, 1 xfailed in 27.32s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 34 source files
+```

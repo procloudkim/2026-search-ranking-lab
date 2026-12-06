@@ -1,0 +1,9 @@
+# RRF 결합의 설정(이슈 #15). python -m search.fuse search/rrf.toml(make fuse)이 읽는다. 결과 파일의 이름은 이 파일의 이름(rrf)이다.
+# 두 입력: nori 키워드 검색(#12)과 ONNX Runtime 벡터 검색(#14)의 검색 결과 파일. 각 파일의 목록 파일에 적힌 해시와 같아야 한다.
+inputs = ["artifacts/runs/nori.trec", "artifacts/runs/vector_onnx.trec"]
+# k는 원 논문의 값이다: "k = 60 was fixed during a pilot investigation and not altered during subsequent validation"
+# (Cormack, Clarke, Büttcher, SIGIR 2009, 1절). OpenSearch neural-search 3.10.1.0의 기본값(DEFAULT_RANK_CONSTANT)도 60이다.
+# dev 지표를 보고 바꾸지 않는다(docs/00-PLAN.md 원칙 6).
+k = 60
+depth = 100  # 입력마다 받는 상위 건수. 두 입력 파일에는 질의마다 100건이 있다
+size = 100   # 결과 건수. 다른 검색 결과 파일과 같다

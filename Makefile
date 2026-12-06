@@ -1,4 +1,4 @@
-.PHONY: test typecheck eval rebuild subset embed-speed embed opensearch-start opensearch-status opensearch-stop index search close-issue
+.PHONY: test typecheck eval rebuild subset embed-speed embed opensearch-start opensearch-status opensearch-stop index search fuse close-issue
 
 # OpenSearch 배포본과 데이터 폴더는 저장소 밖에 둔다(docs/00-PLAN.md 4.1절 14번).
 OPENSEARCH_HOME := $(HOME)/.cache/search-ranking-lab/opensearch/opensearch-3.10.1
@@ -90,6 +90,11 @@ index:
 
 search:
 	uv run python -m search.run queries/opensearch/search/$(INDEX).json
+
+# nori와 ONNX Runtime 벡터의 검색 결과 파일을 RRF로 합쳐 artifacts/runs/rrf.trec과 그 목록 파일을 만든다(이슈 #15).
+# OpenSearch는 쓰지 않는다. 설정(입력, k, 받는 건수, 결과 건수)은 search/rrf.toml에 있다.
+fuse:
+	uv run python -m search.fuse search/rrf.toml
 
 # 이슈 하나를 닫는다(docs/agents/issue-tracker.md). 인자를 받지 않고 아래 폴더의 세 파일을 읽는다:
 # number(이슈 번호), body.md(충족한 완료 조건의 상자만 채운 본문), comment.md(닫는 댓글).
