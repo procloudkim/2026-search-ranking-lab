@@ -6381,3 +6381,140 @@ E       AssertionError
 ```
 
 `grep -c "def verdict"`의 0은 그 커밋의 `eval/table.py`에 판정 함수가 없다는 것이다.
+
+### 이슈 #15: RRF 결합 한 줄
+
+이 티켓은 nori 키워드 검색과 ONNX Runtime 벡터 검색의 검색 결과 파일을 RRF로 결합해 결과 표에 한 줄을 더한다. RRF의 상수는 기본값으로 고정하고 dev 지표를 보고 바꾸지 않는다(원칙 6).
+
+**정한 것 (사용자, 2026-12-06)**
+
+검사 지점의 M1 ~ M8은 모두 권장안을 골랐고, 구현 세부 S1 ~ S9를 승인했다. 정한 것의 전문과 근거의 인용은 이슈 #15 본문의 「검사 지점」 절에 있다.
+
+| # | 정한 것 |
+|---|---|
+| M1 | 직전 줄(A)은 ONNX Runtime 벡터 줄이다. nori 줄과의 차이는 값만 적고 판정하지 않는다 |
+| M2 | 주된 지표 nDCG@10, 지켜볼 지표 Recall@100 |
+| M3 | 지켜볼 지표는 평균 차이로 판정한다(가드레일을 비열등 검정으로 판정하는 방식과 다르다는 한계를 적는다) |
+| M4 | 같음 폭 0.01, 채택 문턱 0, 내려도 되는 폭 0.01 |
+| M5 | 다중 비교를 보정하지 않고 이유를 계획 4.1절 25번에 적는다 |
+| M6 | 가설은 설정 파일의 `hypothesis`에 작성자가 쓰고, `make eval`이 판정 표의 「가설」 칸에 옮긴다 |
+| M7 | 두 검색 결과 파일을 합치는 코드로 계산한다. k = 60, 입력마다 상위 100건, 결과 100건 |
+| M8 | 설정 파일은 `eval/experiments/rrf.toml`이다 |
+| S1 ~ S9 | 파일과 명령, 계산(순위는 1부터, 상위 건수 밖의 문단은 그 입력에서 0), 분수 계산과 문단 ID 오름차순, 입력 해시 확인, 판정 표의 가설 칸, 평가 도구의 변경을 먼저 커밋, 측정 전의 고정, README 문안의 확인, 계획의 고침 |
+
+가설 문장은 아직 받지 않았다. 측정 전의 고정(S7)에 따라, 작성자의 가설을 이슈 본문에 올리기 전에는 실제 검색 결과 파일로 결합을 실행하지 않는다. 승인한 검사 지점을 이슈 본문에 올렸다. 가설 자리는 「측정하기 전에 작성자가 이 자리에 적는다」로 두었다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다.
+
+```
+$ gh issue edit 15 --body-file <임시 폴더>/15-new2.md && diff <(gh issue view 15 --json body --jq .body) <임시 폴더>/15-new2.md; gh issue view 15 --json labels,updatedAt --jq '[.labels[].name], .updatedAt'
+https://github.com/procloudkim/2026-search-ranking-lab/issues/15
+74d73
+< 
+["ready-for-agent"]
+2026-12-06T12:47:45Z
+```
+
+**S5: 판정 표의 가설 칸 (S6에 따라 따로 커밋한다)**
+
+- `eval/table.py`: `_check_hypothesis`를 더했다. `posthoc = false`인 줄에 `hypothesis`가 없거나, 가설이 비었거나, `|` · 줄바꿈이 있으면 멈춘다. 판정 표의 끝에 「가설」 칸을 두고, 가설이 없는 사후 줄은 비워 둔다.
+- `eval/test_table.py`: 시험 설정 파일의 규칙 앞에 가설 한 줄을 두었고, 판정 표 검사가 「가설」 칸(가설이 없는 사후 줄은 빈 칸)을 보게 했다. 가설이 잘못된 네 경우에 멈추는 검사를 더했다. `eval/test_probes.py`: 탐침 줄의 설정 파일에 가설 한 줄을 더했다. 탐침의 판정은 바꾸지 않았다.
+- `README.md`: 「줄마다 판정」의 설명에 「가설」 칸의 뜻을 한 문장 더했다. `docs/00-PLAN.md` 6절의 `eval/` 줄에 가설 칸을 적었다.
+
+바꾸기 전에 README의 기존 두 표와 판정 표를 받았다.
+
+```
+$ git status --short; sed -n '/<!-- make eval이 이 줄부터 「결과 표 끝」/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum; sed -n '/<!-- make eval이 이 줄부터 「질의별 변화 표 끝」/,/<!-- 질의별 변화 표 끝 -->/p' README.md | sha256sum; sed -n '/<!-- make eval이 이 줄부터 「판정 표 끝」/,/<!-- 판정 표 끝 -->/p' README.md | tee <임시 폴더>/verdicts-before.md | sha256sum
+7c0c5b6140844d417b33365c9457cc6679cb39435a06cb65350b90fc6d28a348  -
+5b11c00e5accda4d32633526dc5b252b88be31cbbe9f42f33f05d1406ce17841  -
+e3a24f886069c94a7f26b7d621641c2814aa3278ba81c87a51db20355532b361  -
+```
+
+`git status --short`는 아무것도 내지 않았다. 검사를 먼저 고쳐 실패를 보았다.
+
+```
+$ uv run pytest eval/test_table.py -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|passed|failed" | sed 's/ - .*//'
+FAILED eval/test_table.py::test_verdict_table_judges_each_row_against_its_previous_row_with_the_rule_in_its_config
+FAILED eval/test_table.py::test_a_row_ruled_before_measurement_without_a_valid_hypothesis_stops_the_table[no hypothesis]
+FAILED eval/test_table.py::test_a_row_ruled_before_measurement_without_a_valid_hypothesis_stops_the_table[empty]
+FAILED eval/test_table.py::test_a_row_ruled_before_measurement_without_a_valid_hypothesis_stops_the_table[pipe]
+FAILED eval/test_table.py::test_a_row_ruled_before_measurement_without_a_valid_hypothesis_stops_the_table[newline]
+5 failed, 25 passed in 17.04s
+```
+
+구현한 뒤 `make eval`을 실행하고, 판정 표를 칸 단위로 읽어 바꾸기 전과 비교했다. 비교 스크립트는 저장소 밖에 두었다.
+
+```
+$ cat <임시 폴더>/compare_verdicts.py
+"""#15 S6: 판정 표의 줄마다 「가설」 칸을 뺀 칸이 바꾸기 전의 판정 표와 같은지 본다. 저장소에 넣지 않는다."""
+import sys
+
+
+def table(path: str) -> list[list[str]]:
+    with open(path, encoding="utf-8") as lines:
+        return [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines if line.startswith("|")]
+
+
+before, after = table(sys.argv[1]), table(sys.argv[2])
+print("칸 수: 바꾸기 전", sorted({len(row) for row in before}), "뒤", sorted({len(row) for row in after}))
+print("마지막 칸을 뺀 표가 바꾸기 전과 같다:", [row[:-1] for row in after] == before)
+print("마지막 칸: 머리글", repr(after[0][-1]), "줄마다", [row[-1] for row in after[2:]])
+```
+
+```
+$ sed -n '/<!-- make eval이 이 줄부터 「결과 표 끝」/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum; sed -n '/<!-- make eval이 이 줄부터 「질의별 변화 표 끝」/,/<!-- 질의별 변화 표 끝 -->/p' README.md | sha256sum; python3 <임시 폴더>/compare_verdicts.py <임시 폴더>/verdicts-before.md <임시 폴더>/verdicts-after.md; uv run pytest eval/test_probes.py -q -p no:cacheprovider 2>&1 | tail -1
+7c0c5b6140844d417b33365c9457cc6679cb39435a06cb65350b90fc6d28a348  -
+5b11c00e5accda4d32633526dc5b252b88be31cbbe9f42f33f05d1406ce17841  -
+칸 수: 바꾸기 전 [9] 뒤 [10]
+마지막 칸을 뺀 표가 바꾸기 전과 같다: True
+마지막 칸: 머리글 '가설' 줄마다 ['', '', '']
+10 passed, 1 xfailed in 6.63s
+```
+
+기존 결과 표와 질의별 변화 표 부분의 해시는 바꾸기 전과 같다. 판정 표는 마지막 칸(「가설」)을 빼면 바꾸기 전과 같고, 세 사후 줄의 그 칸은 비어 있다. 탐침은 일곱 개 가운데 여섯(P1 ~ P6)을 드러내고 P7은 strict xfail이다.
+
+```
+$ uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E 'reveals_the_probe|passed|failed'
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] PASSED [  9%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] PASSED [ 18%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] PASSED [ 27%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 36%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] PASSED [ 45%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P6 \uc9c8\uc758 \ud558\ub098\uac00 \uc870\uae08 \uc624\ub984] PASSED [ 54%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P7 \ud3c9\uade0\uc740 \ucc44\ud0dd\uc778\ub370 \ub9de\ud788\ub358 \uc9c8\uc758\uac00 0\uc774 \ub428] XFAIL [ 63%]
+======================== 10 passed, 1 xfailed in 6.63s =========================
+```
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 120 items
+
+eval/test_bootstrap.py ......                                            [  5%]
+eval/test_metrics.py .........                                           [ 12%]
+eval/test_probes.py ......x....                                          [ 21%]
+eval/test_public_tool.py ......                                          [ 26%]
+eval/test_run_file.py .......                                            [ 32%]
+eval/test_table.py ..............................                        [ 57%]
+corpus/test_data_counts.py ...                                           [ 60%]
+corpus/test_subset.py .........                                          [ 67%]
+search/test_index.py ......                                              [ 72%]
+search/test_queries_readme.py ...                                        [ 75%]
+search/test_run.py ......                                                [ 80%]
+checks/test_log.py ..                                                    [ 81%]
+checks/test_log_block.py ..                                              [ 83%]
+checks/test_public_text.py ..........                                    [ 91%]
+embed/test_speed.py ..                                                   [ 93%]
+embed/test_vectors.py ........                                           [100%]
+
+======================= 119 passed, 1 xfailed in 27.54s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 32 source files
+```

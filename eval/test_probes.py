@@ -27,8 +27,9 @@ QUERIES = sorted(QRELS)  # 질의 ID의 문자열 순서. 결과 표가 질의�
 BASELINE = read_run(REPO / "artifacts" / "runs" / "baseline.trec", QRELS.keys())
 NORI = read_run(REPO / "artifacts" / "runs" / "nori.trec", QRELS.keys())
 SAME = 1e-12  # 질의별 차이의 절댓값이 이 값 이하이면 「같음」이다(eval/test_public_tool.py의 허용 오차와 같다)
-# 탐침 줄의 판정 규칙. 이슈 #28의 검사 지점에서 사용자가 승인한 숫자다
+# 탐침 줄의 가설과 판정 규칙. 숫자는 이슈 #28의 검사 지점에서 사용자가 승인한 것이다. 가설은 측정 전 줄에 꼭 있어야 하는 칸이다(#15)
 RULE = """
+hypothesis = "탐침 줄의 가설"
 [rule]
 primary = "ndcg@10"
 watch = "recall@100"

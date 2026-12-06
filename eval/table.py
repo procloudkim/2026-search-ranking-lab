@@ -19,6 +19,8 @@
     숫자는 줄마다 그 티켓에서 승인하므로 이 파일에 기본값을 두지 않는다. 칸이 빠지거나 더 있으면 멈춘다.
     두 지표의 차이와 95% 구간은 「직전 줄과의 차이」 칸과 같은 방법(eval/bootstrap.py)으로 내고, 판정은 verdict가 한다.
     지켜볼 지표가 오른 · 내린 · 같은 질의의 수도 질의별 변화 표와 같은 방법(count_changes)으로 센다.
+    마지막 칸은 설정 파일의 맨 위 칸 hypothesis(작성자의 가설)다. posthoc = false인 줄은 가설이 꼭 있어야 하고(이슈 #15),
+    가설은 표의 칸 하나에 들어가도록 비어 있지 않고 |와 줄바꿈이 없어야 한다. 가설이 없는 사후 줄의 칸은 비어 있다.
 읽는 파일
     실험 설정 파일, 검색 결과 파일, dev 정답, README.md. 모두 저장소 안의 파일이고 OpenSearch에는 묻지 않는다
     (계획 4.1절 12 · 15번).
@@ -88,11 +90,23 @@ def rows() -> list[Row]:
             "baseline": paired_bootstrap(after["ndcg@10"], values[baseline]["ndcg@10"]),
         }
         rule = _rule(path, config)
+        _check_hypothesis(path, config, rule)
         primary = paired_bootstrap(after[rule["primary"]], before[rule["primary"]])
         watch = paired_bootstrap(after[rule["watch"]], before[rule["watch"]])
         judgment = (verdict(primary, watch, rule), primary, watch, count_changes(after[rule["watch"]], before[rule["watch"]]))
         result.append((path, config, mean, differences, count_changes(after["ndcg@10"], before["ndcg@10"]), judgment))
     return result
+
+
+def _check_hypothesis(path: str, config: Mapping[str, Any], rule: Mapping[str, Any]) -> None:
+    """측정 전 줄의 가설이 없거나, 가설이 판정 표의 칸 하나에 들어가지 않으면 멈춘다."""
+    hypothesis = config.get("hypothesis")
+    if hypothesis is None and rule["posthoc"]:
+        return
+    if not (isinstance(hypothesis, str) and hypothesis.strip() and not set(hypothesis) & set("|\r\n")):
+        raise SystemExit(
+            f"{path}의 hypothesis는 posthoc = false인 줄에 꼭 있어야 하고, 비어 있지 않으며 |와 줄바꿈이 없는 글이어야 한다: {hypothesis!r}"
+        )
 
 
 def _rule(path: str, config: Mapping[str, Any]) -> dict[str, Any]:
@@ -173,8 +187,8 @@ def build_verdict_table(measured: list[Row]) -> str:
     names = {path: config["name"] for path, config, *_ in measured}
     lines = [
         "| 줄 | 직전 줄 | 판정 | 판정 규칙 | 주된 지표의 차이 [95% 구간] | 지켜볼 지표의 차이 [95% 구간] "
-        "| 지켜볼 지표가 오른 질의 | 지켜볼 지표가 내린 질의 | 지켜볼 지표가 같은 질의 |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| 지켜볼 지표가 오른 질의 | 지켜볼 지표가 내린 질의 | 지켜볼 지표가 같은 질의 | 가설 |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for _, config, _, _, _, judgment in measured:
         if judgment is None:
@@ -186,7 +200,7 @@ def build_verdict_table(measured: list[Row]) -> str:
             f"| 같음 ±{rule['same']:g} · 채택 하한 > {rule['adopt']:g} · 기각 상한 < {0.0 - rule['adopt']:g} "
             f"· 지켜볼 지표 평균 차이 ≥ {0.0 - rule['watch_drop']:g} "
             f"| {METRICS[rule['primary']]} {_difference_cell(primary)} | {METRICS[rule['watch']]} {_difference_cell(watch)} "
-            f"| {up} | {down} | {same} |"
+            f"| {up} | {down} | {same} | {config.get('hypothesis', '')} |"
         )
     return "\n".join(lines) + "\n"
 

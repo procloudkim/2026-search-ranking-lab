@@ -28,9 +28,9 @@ sys.addaudithook(lambda event, args: events.append([event, str(args[0] if event 
 measured = rows()
 print(json.dumps({"rows": measured, "verdicts": build_verdict_table(measured), "events": events}, ensure_ascii=False))
 """
-# 판정 규칙의 칸. 이슈 #28의 검사 지점에서 승인한 숫자다
-RULE_TOML = """
-[rule]
+# 가설과 판정 규칙의 칸. 숫자는 이슈 #28의 검사 지점에서 승인한 것이다. 측정 전 줄(posthoc = false)은 가설이 꼭 있어야 한다(#15)
+HYPOTHESIS = 'hypothesis = "시험 줄의 가설"\n'
+RULE_TOML = "\n" + HYPOTHESIS + """[rule]
 primary = "ndcg@10"
 watch = "recall@100"
 same = 0.01
@@ -160,7 +160,7 @@ def test_verdict_table_judges_each_row_against_its_previous_row_with_the_rule_in
     _experiments(tmp_path, monkeypatch, {
         "1-baseline.toml": 'name = "기준선"\nrun = "baseline.trec"\n',
         "2-same.toml": 'name = "같음"\nrun = "baseline.trec"\nprevious = "eval/experiments/3-reversed.toml"\n'
-        + RULE_TOML.replace("posthoc = false", "posthoc = true"),
+        + RULE_TOML.replace("posthoc = false", "posthoc = true").replace(HYPOTHESIS, ""),  # 가설이 없는 사후 줄
         "3-reversed.toml": 'name = "뒤집음"\nrun = "reversed.trec"\nprevious = "eval/experiments/1-baseline.toml"\n'
         + RULE_TOML.replace('"ndcg@10"', '"mrr@10"').replace('"recall@100"', '"ndcg@10"')
         .replace("same = 0.01", "same = 0.02").replace("watch_drop = 0.01", "watch_drop = 0.005"),
@@ -168,13 +168,13 @@ def test_verdict_table_judges_each_row_against_its_previous_row_with_the_rule_in
     lines = build_verdict_table(rows()).splitlines()
     assert lines[0] == (
         "| 줄 | 직전 줄 | 판정 | 판정 규칙 | 주된 지표의 차이 [95% 구간] | 지켜볼 지표의 차이 [95% 구간] "
-        "| 지켜볼 지표가 오른 질의 | 지켜볼 지표가 내린 질의 | 지켜볼 지표가 같은 질의 |"
+        "| 지켜볼 지표가 오른 질의 | 지켜볼 지표가 내린 질의 | 지켜볼 지표가 같은 질의 | 가설 |"
     )
-    assert lines[2:] == [  # 기준선 줄은 판정하지 않는다
+    assert lines[2:] == [  # 기준선 줄은 판정하지 않는다. 가설이 없는 사후 줄의 가설 칸은 비어 있다
         "| 같음 | 뒤집음 | 채택 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 "
-        "| nDCG@10 +0.3234 [+0.2721, +0.3775] | Recall@100 +0.0000 [+0.0000, +0.0000] | 0 | 0 | 213 |",
+        "| nDCG@10 +0.3234 [+0.2721, +0.3775] | Recall@100 +0.0000 [+0.0000, +0.0000] | 0 | 0 | 213 |  |",
         "| 뒤집음 | 기준선 | 지켜볼 지표 내림 | 같음 ±0.02 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.005 "
-        "| MRR@10 -0.3683 [-0.4279, -0.3098] | nDCG@10 -0.3234 [-0.3775, -0.2721] | 6 | 115 | 92 |",
+        "| MRR@10 -0.3683 [-0.4279, -0.3098] | nDCG@10 -0.3234 [-0.3775, -0.2721] | 6 | 115 | 92 | 시험 줄의 가설 |",
     ]
 
 
@@ -216,3 +216,22 @@ def test_verdict_follows_the_approved_rule_on_values_before_rounding(
     # 이슈 #28의 검사 지점: 위에서부터 지켜볼 지표 내림, 같음(닫힌 구간), 채택(하한 > 문턱), 기각(상한 < -문턱), 보류
     assert verdict(primary, watch, RULE) == expected
     assert verdict(primary, watch, {**RULE, "posthoc": True}) == f"{expected} (사후)"
+
+
+@pytest.mark.parametrize("hypothesis", [
+    "",
+    'hypothesis = ""\n',
+    'hypothesis = "가 | 나"\n',
+    'hypothesis = "가\\n나"\n',
+], ids=["no hypothesis", "empty", "pipe", "newline"])
+def test_a_row_ruled_before_measurement_without_a_valid_hypothesis_stops_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hypothesis: str
+) -> None:
+    # #15: 측정 전에 규칙을 적은 줄(posthoc = false)은 작성자의 가설이 꼭 있고, 판정 표의 칸 하나에 들어가야 한다
+    _experiments(tmp_path, monkeypatch, {
+        "a.toml": 'name = "가"\nrun = "baseline.trec"\n',
+        "b.toml": 'name = "나"\nrun = "reversed.trec"\nprevious = "eval/experiments/a.toml"\n'
+        + RULE_TOML.replace(HYPOTHESIS, hypothesis),
+    })
+    with pytest.raises(SystemExit, match=r"eval/experiments/b\.toml.*hypothesis"):
+        rows()
