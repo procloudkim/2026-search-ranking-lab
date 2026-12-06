@@ -218,20 +218,22 @@ def test_verdict_follows_the_approved_rule_on_values_before_rounding(
     assert verdict(primary, watch, {**RULE, "posthoc": True}) == f"{expected} (사후)"
 
 
-@pytest.mark.parametrize("hypothesis", [
-    "",
-    'hypothesis = ""\n',
-    'hypothesis = "가 | 나"\n',
-    'hypothesis = "가\\n나"\n',
-], ids=["no hypothesis", "empty", "pipe", "newline"])
+@pytest.mark.parametrize("rule", [
+    RULE_TOML.replace(HYPOTHESIS, ""),
+    RULE_TOML.replace(HYPOTHESIS, 'hypothesis = ""\n'),
+    RULE_TOML.replace(HYPOTHESIS, 'hypothesis = "가 | 나"\n'),
+    RULE_TOML.replace(HYPOTHESIS, 'hypothesis = "가\\n나"\n'),
+    RULE_TOML.replace(HYPOTHESIS, "hypothesis = 3\n"),
+    RULE_TOML.replace(HYPOTHESIS, 'hypothesis = "가 | 나"\n').replace("posthoc = false", "posthoc = true"),
+], ids=["no hypothesis", "empty", "pipe", "newline", "not a string", "pipe in a post-hoc row"])
 def test_a_row_ruled_before_measurement_without_a_valid_hypothesis_stops_the_table(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hypothesis: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule: str
 ) -> None:
-    # #15: 측정 전에 규칙을 적은 줄(posthoc = false)은 작성자의 가설이 꼭 있고, 판정 표의 칸 하나에 들어가야 한다
+    # #15 S5: 측정 전에 규칙을 적은 줄(posthoc = false)은 작성자의 가설이 꼭 있어야 한다(빈 글은 없는 것으로 본다).
+    # 가설이 있으면 사후 줄이어도 판정 표의 칸 하나에 들어가는 글(|와 줄바꿈이 없는 문자열)이어야 한다
     _experiments(tmp_path, monkeypatch, {
         "a.toml": 'name = "가"\nrun = "baseline.trec"\n',
-        "b.toml": 'name = "나"\nrun = "reversed.trec"\nprevious = "eval/experiments/a.toml"\n'
-        + RULE_TOML.replace(HYPOTHESIS, hypothesis),
+        "b.toml": 'name = "나"\nrun = "reversed.trec"\nprevious = "eval/experiments/a.toml"\n' + rule,
     })
     with pytest.raises(SystemExit, match=r"eval/experiments/b\.toml.*hypothesis"):
         rows()

@@ -6396,9 +6396,9 @@ E       AssertionError
 | M2 | 주된 지표 nDCG@10, 지켜볼 지표 Recall@100 |
 | M3 | 지켜볼 지표는 평균 차이로 판정한다(가드레일을 비열등 검정으로 판정하는 방식과 다르다는 한계를 적는다) |
 | M4 | 같음 폭 0.01, 채택 문턱 0, 내려도 되는 폭 0.01 |
-| M5 | 다중 비교를 보정하지 않고 이유를 계획 4.1절 25번에 적는다 |
+| M5 | 다중 비교를 보정하지 않는다. 이유: 줄마다 미리 정한 주된 비교가 하나이고, 지켜볼 지표는 판정을 덮어쓸 뿐 「채택」을 만들지 않는다. 이 이유를 계획 4.1절 25번에 적는다 |
 | M6 | 가설은 설정 파일의 `hypothesis`에 작성자가 쓰고, `make eval`이 판정 표의 「가설」 칸에 옮긴다 |
-| M7 | 두 검색 결과 파일을 합치는 코드로 계산한다. k = 60, 입력마다 상위 100건, 결과 100건 |
+| M7 | 두 검색 결과 파일을 합치는 코드로 계산한다. k = 60, 입력마다 상위 100건, 결과 100건. k의 출처와 코드로 계산하는 이유는 아래 「근거의 원문과 계산」에 있다 |
 | M8 | 설정 파일은 `eval/experiments/rrf.toml`이다 |
 | S1 ~ S9 | 파일과 명령, 계산(순위는 1부터, 상위 건수 밖의 문단은 그 입력에서 0), 분수 계산과 문단 ID 오름차순, 입력 해시 확인, 판정 표의 가설 칸, 평가 도구의 변경을 먼저 커밋, 측정 전의 고정, README 문안의 확인, 계획의 고침 |
 
@@ -6440,7 +6440,7 @@ FAILED eval/test_table.py::test_a_row_ruled_before_measurement_without_a_valid_h
 5 failed, 25 passed in 17.04s
 ```
 
-구현한 뒤 `make eval`을 실행하고, 판정 표를 칸 단위로 읽어 바꾸기 전과 비교했다. 비교 스크립트는 저장소 밖에 두었다.
+구현한 뒤 `make eval > /dev/null`을 실행하고, `sed -n '/<!-- make eval이 이 줄부터 「판정 표 끝」/,/<!-- 판정 표 끝 -->/p' README.md > <임시 폴더>/verdicts-after.md`로 판정 표를 받았다. 그 표를 칸 단위로 읽어 바꾸기 전과 비교했다. 비교 스크립트는 저장소 밖에 두었다.
 
 ```
 $ cat <임시 폴더>/compare_verdicts.py
@@ -6624,6 +6624,301 @@ embed/test_speed.py ..                                                   [ 93%]
 embed/test_vectors.py ........                                           [100%]
 
 ======================= 123 passed, 1 xfailed in 27.32s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 34 source files
+```
+
+**정한 것 (사용자, 2026-12-06, 측정 전)**
+
+| 물은 것 | 정한 것 |
+|---|---|
+| 가설 | 작업 세션이 낸 두 후보(결합이 더 낫다, 약한 입력이 상쇄한다) 가운데 「결합이 더 낫다」를 골랐다. 문장은 아래 출력의 이슈 본문에 있다. 후보의 근거는 지표와 RRF의 수식이다: nDCG@10의 할인은 1위와 10위의 무게 비가 3.46이고, RRF(k = 60)의 무게는 1.148이며, 두 입력 모두 61위 안에 든 문단은 한쪽에만 있는 문단보다 늘 앞선다(2/121 = 0.016529 > 1/61 = 0.016393, 62위에서 같아진다) |
+| 연구를 끝내는 곳 | 1단계(후보 검색)에서 끝낸다. 남은 일은 #15, #25, #17, 작성자의 결정 기록(#8 · #18)이다. #16과 2단계 이후(#19 ~ #23)는 하지 않는다 |
+
+가설을 이슈 본문에 올리고, 그 뒤에 실험 설정 파일 `eval/experiments/rrf.toml`(가설, `[rule]`, `posthoc = false`)을 만들었다. 결합하기 직전에 두 설정 파일과 두 입력의 해시를 받고, `make fuse`를 두 번 실행했다. 두 결과의 해시가 같다.
+
+```
+$ diff <임시 폴더>/15-live2.md <임시 폴더>/15-new3.md; gh issue edit 15 --body-file <임시 폴더>/15-new3.md && diff <(gh issue view 15 --json body --jq .body) <임시 폴더>/15-new3.md; gh issue view 15 --json updatedAt --jq .updatedAt; date -u +%Y-%m-%dT%H:%M:%SZ
+35c35
+< **가설 (작성자)**
+---
+> **가설 (작성자, 2026-12-06)**
+37c37,39
+< 측정하기 전에 작성자가 이 자리에 적는다. 그 전에는 실제 검색 결과 파일로 결합을 실행하지 않는다(S7).
+---
+> > RRF로 nori를 더하면 ONNX Runtime 벡터 줄보다 nDCG@10이 오른다. k = 60인 RRF는 두 입력 모두 61위 안에 든 문단을 한쪽에만 있는 문단보다 늘 앞에 두므로 상위 10건이 두 방식이 함께 찾은 문단으로 바뀌고, 그런 문단이 관련 문단일 가능성이 더 높다고 본다. Cormack 외 2009는 RRF가 가장 나은 입력보다 거의 언제나 낫다고 보고한다.
+> 
+> 작업 세션이 낸 두 후보(결합이 더 낫다, 약한 입력이 상쇄한다) 가운데 작성자가 골랐다. 61위의 경계는 2/(60+61) > 1/61에서 나온다. 이 가설과 `[rule]`을 이 절에 적은 뒤에 실제 검색 결과 파일로 결합을 처음 실행한다(S7).
+https://github.com/procloudkim/2026-search-ranking-lab/issues/15
+77d76
+< 
+2026-12-06T13:24:55Z
+2026-12-06T13:24:57Z
+```
+
+```
+$ date -u +%Y-%m-%dT%H:%M:%SZ; ls artifacts/runs/ | grep -c rrf; sha256sum search/rrf.toml eval/experiments/rrf.toml artifacts/runs/nori.trec artifacts/runs/vector_onnx.trec; make fuse && sha256sum artifacts/runs/rrf.trec && make fuse && sha256sum artifacts/runs/rrf.trec
+2026-12-06T13:25:13Z
+0
+52db5281ed6e73958b43512b830927afdda1ec46c8e2f1c5ed808131832036e5  search/rrf.toml
+39c13607da3d9f752a0e51b2cb7cb50bf49d178995dbea41b52651d457be654d  eval/experiments/rrf.toml
+f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e  artifacts/runs/nori.trec
+21157e2c1e1fceee0d97a4851a93916bf9adf361f1e9f3bbdc8edf62751cdc13  artifacts/runs/vector_onnx.trec
+uv run python -m search.fuse search/rrf.toml
+결합 결과 rrf: 질의 213개, 결과가 100건보다 적은 질의 0개
+5b5f90958d772f018265697a96597191db3819c74b9423d1ef5a54cc711f9e16  artifacts/runs/rrf.trec
+uv run python -m search.fuse search/rrf.toml
+결합 결과 rrf: 질의 213개, 결과가 100건보다 적은 질의 0개
+5b5f90958d772f018265697a96597191db3819c74b9423d1ef5a54cc711f9e16  artifacts/runs/rrf.trec
+```
+
+**측정**
+
+```
+$ make eval
+uv run python -m eval.table
+| 줄 | 설정 파일 | nDCG@10 | 직전 줄과의 차이 [95% 구간] | 기준선과의 차이 [95% 구간] | Recall@100 | MRR@10 | 비고 |
+|---|---|---|---|---|---|---|---|
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+| RRF 결합: BM25 + nori와 벡터 검색(ONNX Runtime), k = 60 | [`eval/experiments/rrf.toml`](eval/experiments/rrf.toml) | 0.7066 | +0.0104 [-0.0220, +0.0414] | +0.3665 [+0.3200, +0.4140] | 0.9778 | 0.7270 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | [`eval/experiments/vector.toml`](eval/experiments/vector.toml) | 0.6962 | +0.3561 [+0.3047, +0.4076] | +0.3561 [+0.3047, +0.4076] | 0.9763 | 0.7563 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | [`eval/experiments/vector_onnx.toml`](eval/experiments/vector_onnx.toml) | 0.6962 | +0.0000 [+0.0000, +0.0001] | +0.3561 [+0.3047, +0.4077] | 0.9763 | 0.7563 |  |
+
+| 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |
+|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+| RRF 결합: BM25 + nori와 벡터 검색(ONNX Runtime), k = 60 | multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | 79 | 61 | 73 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 145 | 20 | 48 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | multilingual-e5-small 벡터 검색 (근사, HNSW) | 1 | 0 | 212 |
+
+| 줄 | 직전 줄 | 판정 | 판정 규칙 | 주된 지표의 차이 [95% 구간] | 지켜볼 지표의 차이 [95% 구간] | 지켜볼 지표가 오른 질의 | 지켜볼 지표가 내린 질의 | 지켜볼 지표가 같은 질의 | 가설 |
+|---|---|---|---|---|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 채택 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 | nDCG@10 +0.2400 [+0.1950, +0.2863] | Recall@100 +0.3448 [+0.2910, +0.3989] | 109 | 1 | 103 |  |
+| RRF 결합: BM25 + nori와 벡터 검색(ONNX Runtime), k = 60 | multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | 보류 | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 | nDCG@10 +0.0104 [-0.0220, +0.0414] | Recall@100 +0.0015 [-0.0108, +0.0114] | 5 | 2 | 206 | RRF로 nori를 더하면 ONNX Runtime 벡터 줄보다 nDCG@10이 오른다. k = 60인 RRF는 두 입력 모두 61위 안에 든 문단을 한쪽에만 있는 문단보다 늘 앞에 두므로 상위 10건이 두 방식이 함께 찾은 문단으로 바뀌고, 그런 문단이 관련 문단일 가능성이 더 높다고 본다. Cormack 외 2009는 RRF가 가장 나은 입력보다 거의 언제나 낫다고 보고한다. |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 채택 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 | nDCG@10 +0.3561 [+0.3047, +0.4076] | Recall@100 +0.3664 [+0.3121, +0.4196] | 111 | 1 | 101 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | multilingual-e5-small 벡터 검색 (근사, HNSW) | 같음 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 | nDCG@10 +0.0000 [+0.0000, +0.0001] | Recall@100 +0.0000 [+0.0000, +0.0000] | 0 | 0 | 213 |  |
+```
+
+RRF 줄의 판정은 보류다. 주된 지표 nDCG@10의 차이가 +0.0104 [-0.0220, +0.0414]로 0을 포함하고 같음 폭을 넘는다. 지켜볼 지표 Recall@100은 +0.0015 [-0.0108, +0.0114]다. 미리 정하지 않은 지표인 MRR@10은 0.7563에서 0.7270으로 내렸고, 판정에는 쓰지 않는다. 가설(채택 기대)은 이 규칙으로 지지되지 않았다.
+
+측정한 뒤에 nori 줄과의 차이(값만, M1)와, 크게 내린 질의에서 관련 문단의 순위가 어떻게 바뀌었는지를 냈다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다. 같은 명령에서 `eval/`의 검사(공개 평가 도구와의 대조가 `rrf.trec`에도 적용된다)를 돌렸다.
+
+```
+$ cat <임시 폴더>/rrf_facts.py
+"""#15 측정 뒤의 사실: nori 줄과의 차이(값만), 크게 내린 질의에서 관련 문단의 순위가 어떻게 바뀌었는지. 저장소에 넣지 않는다."""
+from corpus.subset import REPO, read_qrels
+from eval.bootstrap import paired_bootstrap
+from eval.metrics import evaluate
+from eval.run_file import read_run
+from eval.table import QRELS
+
+qrels = read_qrels(QRELS)
+runs = {name: read_run(REPO / "artifacts" / "runs" / f"{name}.trec", qrels.keys()) for name in ("nori", "vector_onnx", "rrf")}
+per = {name: evaluate(qrels, run)[0] for name, run in runs.items()}
+queries = sorted(qrels)
+for metric in ("ndcg@10", "recall@100", "mrr@10"):
+    mean, low, high = paired_bootstrap([per["rrf"][q][metric] for q in queries], [per["nori"][q][metric] for q in queries])
+    print(f"RRF - nori {metric}: {mean:+.4f} [{low:+.4f}, {high:+.4f}]")
+
+
+def first_relevant(name: str, query: str) -> int | None:
+    ranking = runs[name].get(query, [])
+    return next((i for i, p in enumerate(ranking, start=1) if qrels[query].get(p, 0) > 0), None)
+
+
+diffs = sorted(queries, key=lambda q: per["rrf"][q]["ndcg@10"] - per["vector_onnx"][q]["ndcg@10"])
+print("크게 내린 질의 다섯 개 (nDCG@10 벡터 → RRF, 첫 관련 문단의 순위 벡터 / nori / RRF, RRF 상위 10건 가운데 두 입력 모두 61위 안에 있는 문단 수)")
+for q in diffs[:5]:
+    both = sum(
+        1 for p in runs["rrf"][q][:10]
+        if p in runs["vector_onnx"].get(q, [])[:61] and p in runs["nori"].get(q, [])[:61]
+    )
+    print(
+        q, f"{per['vector_onnx'][q]['ndcg@10']:.3f} → {per['rrf'][q]['ndcg@10']:.3f}",
+        first_relevant("vector_onnx", q), first_relevant("nori", q), first_relevant("rrf", q), both,
+    )
+down = [q for q in queries if per["rrf"][q]["ndcg@10"] < per["vector_onnx"][q]["ndcg@10"] - 1e-12]
+pushed = [q for q in down if first_relevant("vector_onnx", q) == 1 and (first_relevant("rrf", q) or 999) > 1]
+print("내린 질의", len(down), "개 가운데 벡터의 1위가 관련 문단이었는데 RRF에서 1위가 아닌 질의:", len(pushed))
+```
+
+```
+$ PYTHONPATH=. uv run python <임시 폴더>/rrf_facts.py; uv run pytest eval -q -p no:cacheprovider 2>&1 | tail -1
+RRF - nori ndcg@10: +0.1265 [+0.0995, +0.1546]
+RRF - nori recall@100: +0.0232 [+0.0074, +0.0426]
+RRF - nori mrr@10: +0.1512 [+0.1133, +0.1913]
+크게 내린 질의 다섯 개 (nDCG@10 벡터 → RRF, 첫 관련 문단의 순위 벡터 / nori / RRF, RRF 상위 10건 가운데 두 입력 모두 61위 안에 있는 문단 수)
+247 1.000 → 0.000 1 None 27 9
+263 0.631 → 0.000 2 None 15 8
+1176 0.920 → 0.307 1 13 3 10
+1195 0.790 → 0.185 1 33 9 10
+268 1.000 → 0.431 1 9 4 10
+내린 질의 61 개 가운데 벡터의 1위가 관련 문단이었는데 RRF에서 1위가 아닌 질의: 25
+69 passed, 1 xfailed in 29.42s
+```
+
+이 출력에서 확인한 것: 내린 61개 질의 가운데 25개는 벡터의 1위가 관련 문단이었는데 RRF에서 1위가 아니다. 질의 247은 벡터 1위의 관련 문단을 nori가 상위 100건에서 찾지 못했고 RRF에서 27위가 되었으며, RRF 상위 10건 가운데 9건이 두 입력 모두 61위 안에 있는 문단이고 nDCG@10은 0이다. 질의 263도 같은 모양이다. 추론: 두 방식이 함께 찾은 문단을 앞에 두는 RRF의 성질이 벡터만 찾은 관련 문단을 밀어냈다. 내린 61개를 모두 하나씩 보지는 않았다.
+
+**README와 계획 (사용자가 문안을 승인한 뒤)**
+
+- `README.md`: 세 줄 요약에 RRF 줄의 판정 한 줄, 「역할」의 사후 줄 설명, 「진행 상황」(1단계에서 끝낸다, 남은 일), 「줄마다 해석」의 RRF 문단, 새 절 「다음 연구」.
+- `docs/00-PLAN.md`: 1절(1단계에서 끝낸다), 3절의 단계 상태와 「진행 순서」, 4.1절 25번(다중 비교를 보정하지 않는 이유)과 26번(RRF 결합), 6절의 `search/` · `artifacts/`, 8절(하지 않는 것).
+
+**근거의 원문과 계산 (검토 뒤에 받았다)**
+
+가설, 계획 4.1절 26번, `search/rrf.toml`의 주석이 인용한 원문을 저장소 밖의 빈 폴더에 내려받아, 인용한 문장이 그대로 있는지 찾았다. RRF 원 논문(Cormack, Clarke, Büttcher, SIGIR 2009)의 1쪽이다.
+
+```
+$ curl -sL -o <임시 폴더>/sources/rrf.pdf https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf && sha256sum <임시 폴더>/sources/rrf.pdf && pdftotext -l 1 <임시 폴더>/sources/rrf.pdf - | tr '\n' ' ' | grep -o -E 'each a permutation on 1\.\.\|D\|, we compute|where k = 60 was fixed during a pilot investigation and not altered during subsequent validation|k = 60 was near-optimal, but that the choice was not critical|almost invariably improved on the best of the combined results'
+5c1f9f1fe0d80f67d82041bbe151ea17437bc7a7d9a920564cf122d1b09eafb5  <임시 폴더>/sources/rrf.pdf
+almost invariably improved on the best of the combined results
+each a permutation on 1..|D|, we compute
+where k = 60 was fixed during a pilot investigation and not altered during subsequent validation
+k = 60 was near-optimal, but that the choice was not critical
+```
+
+OpenSearch의 RRF 처리기(`score-ranker-processor`)의 기본 상수와 소개 판이다. 그 처리기의 코드는 neural-search 플러그인의 저장소(`opensearch-project/neural-search`, 태그 3.10.1.0)에 있고, 이 PC의 OpenSearch에 설치된 플러그인은 `analysis-nori`와 `opensearch-knn`뿐이다. 그래서 결합을 코드로 계산한다(M7). 문서는 기본 브랜치에서 받았다.
+
+```
+$ ls ~/.cache/search-ranking-lab/opensearch/opensearch-3.10.1/plugins/; curl -sL https://raw.githubusercontent.com/opensearch-project/neural-search/3.10.1.0/src/main/java/org/opensearch/neuralsearch/processor/normalization/RRFScoreNormalizer.java -o <임시 폴더>/sources/RRFScoreNormalizer.java && grep -n 'RANK_CONSTANT = ' <임시 폴더>/sources/RRFScoreNormalizer.java; curl -sL https://raw.githubusercontent.com/opensearch-project/documentation-website/main/_search-plugins/search-pipelines/score-ranker-processor.md -o <임시 폴더>/sources/score-ranker-processor.md && grep -o -E 'Introduced [0-9.]+|Default is `60`|\[1, 10000\]' <임시 폴더>/sources/score-ranker-processor.md | sort -u
+analysis-nori
+opensearch-knn
+32:    public static final int DEFAULT_RANK_CONSTANT = 60;
+33:    public static final String PARAM_NAME_RANK_CONSTANT = "rank_constant";
+34:    public static final int MIN_RANK_CONSTANT = 1;
+35:    public static final int MAX_RANK_CONSTANT = 10_000;
+Default is `60`
+Introduced 2.19
+[1, 10000]
+```
+
+M3의 한계에 인용한 문장이다(Schultzberg, Ankargren, Frånberg, arXiv 2402.11609v1, 2.1절).
+
+```
+$ curl -sL https://arxiv.org/html/2402.11609v1 -o <임시 폴더>/sources/2402.11609v1.html && sed 's/<[^>]*>//g' <임시 폴더>/sources/2402.11609v1.html | tr -s ' \n' ' ' | grep -o -E 'Metrics that we do not want to see deteriorate more than a certain threshold, tested with non-inferiority tests' | head -1
+Metrics that we do not want to see deteriorate more than a certain threshold, tested with non-inferiority tests
+```
+
+가설의 근거로 쓴 수식의 값이다.
+
+```
+$ python3 -c "
+from math import log2
+print('nDCG 할인 1위 / 10위:', round(1 / (1 / log2(11)), 2))
+print('RRF 무게 1위 / 10위:', round((1 / 61) / (1 / 70), 3))
+for r in (61, 62):
+    print(f'두 입력 모두 {r}위 {2 / (60 + r):.6f}, 한쪽 1위만 {1 / 61:.6f}, 앞섬 {2 / (60 + r) > 1 / 61}')
+"
+nDCG 할인 1위 / 10위: 3.46
+RRF 무게 1위 / 10위: 1.148
+두 입력 모두 61위 0.016529, 한쪽 1위만 0.016393, 앞섬 True
+두 입력 모두 62위 0.016393, 한쪽 1위만 0.016393, 앞섬 False
+```
+
+설정 파일과 검색 결과 파일의 1:1 대응 검사와 공개 평가 도구와의 대조(검사 4)가 `rrf.trec`에도 적용되어 통과했다.
+
+```
+$ uv run pytest 'eval/test_table.py::test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one' 'eval/test_public_tool.py' -v -p no:cacheprovider 2>&1 | grep -E 'one_to_one|rrf|public_tool_values|passed|failed'
+eval/test_table.py::test_readme_rows_experiment_configs_and_run_files_correspond_one_to_one PASSED [ 12%]
+eval/test_public_tool.py::test_run_file_matches_public_tool[rrf.trec] PASSED [ 62%]
+eval/test_public_tool.py::test_counts_of_each_row_match_counts_from_public_tool_values PASSED [100%]
+============================== 8 passed in 4.42s ===============================
+```
+
+**한계와 확인하지 못한 것**
+
+- 지켜볼 지표는 평균 차이로 판정했다(M3). 가드레일 지표를 "Metrics that we do not want to see deteriorate more than a certain threshold, tested with non-inferiority tests"로 다루는 방식(Schultzberg 외, arXiv 2402.11609v1, 2.1절, 아래 「근거의 원문과 계산」)과 다르다. 이 줄에서 Recall@100의 구간은 [-0.0108, +0.0114]여서, 비열등 검정이었다면 하한이 내려도 되는 폭(-0.01)보다 낮아 통과하지 못했을 것이다(추론, 이 줄의 출력에서 계산).
+- 61위의 경계는 입력이 둘이고 k = 60일 때의 값이다.
+- 내린 61개 질의 가운데 원인을 하나씩 본 것은 위 출력의 다섯 개다.
+- MRR@10은 미리 정한 지표가 아니어서 판정하지 않았다.
+- 결정 기록 `docs/decisions/rrf.md`는 #18이, `make rebuild`에 결합을 넣는 일은 #17이 맡는다.
+
+이 절을 고친 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 125 items
+
+eval/test_bootstrap.py ......                                            [  4%]
+eval/test_metrics.py .........                                           [ 12%]
+eval/test_probes.py ......x....                                          [ 20%]
+eval/test_public_tool.py .......                                         [ 26%]
+eval/test_run_file.py .......                                            [ 32%]
+eval/test_table.py ..............................                        [ 56%]
+corpus/test_data_counts.py ...                                           [ 58%]
+corpus/test_subset.py .........                                          [ 65%]
+search/test_fuse.py ....                                                 [ 68%]
+search/test_index.py ......                                              [ 73%]
+search/test_queries_readme.py ...                                        [ 76%]
+search/test_run.py ......                                                [ 80%]
+checks/test_log.py ..                                                    [ 82%]
+checks/test_log_block.py ..                                              [ 84%]
+checks/test_public_text.py ..........                                    [ 92%]
+embed/test_speed.py ..                                                   [ 93%]
+embed/test_vectors.py ........                                           [100%]
+
+======================= 124 passed, 1 xfailed in 30.89s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 34 source files
+```
+
+**검토**
+
+이 절을 쓴 뒤 코드 검토(`/code-review`)를 표준 축과 명세 축으로 한 번씩 돌렸다. 검토로 고친 것이다.
+
+| 지적 | 축 | 고친 것 |
+|---|---|---|
+| 계획 4.1절 26번의 근거(원 논문의 인용, OpenSearch의 기본값, 플러그인이 없다는 것)가 이 절에 없다. 완료 조건의 「상수의 값과 출처」 「계산하는 곳의 이유」도 이 절에 없다 | 표준 · 명세 | 원문을 내려받아 인용한 문장을 찾은 출력과 플러그인 폴더의 목록을 「근거의 원문과 계산」에 더했다 |
+| 가설 검증의 두 경우(사후 줄의 가설에 `|`, 문자열이 아닌 가설)에 검사가 없다 | 표준 | S5의 「가설에 `|`나 줄바꿈이 있으면 멈춘다」가 모든 가설에 걸린다고 보고, 두 경우의 검사를 더했다 |
+| M3 한계의 인용에 따옴표와 판이 없다 | 표준 | 원문의 문장과 판(v1)을 넣었다 |
+| 계획 4.1절 25번에 더한 이유가 이 절에 없다 | 표준 | M5 줄에 이유를 적었다 |
+| S5 비교에 쓴 파일을 만든 명령이 없다 | 표준 | 그 명령을 적었다 |
+| 검사 4가 `rrf.trec`에 적용된 출력이 없다 | 표준 | 그 검사의 출력을 더했다 |
+| 할인 비와 RRF 무게를 받치는 출력이 없다 | 표준 | 계산의 출력을 더했다 |
+| README의 「가설」 칸 설명이 작업 세션이 후보를 낸 것과 맞지 않는다 | 표준 | 「작성자가 측정하기 전에 정해 둔 문장」으로 고쳤다 |
+| 계획 6절의 README 구성이 「세 줄 요약」과 「다음 연구」가 없는 옛 구성이다 | 표준 | 고쳤다 |
+| README 판정 설명의 「지금의 세 줄은 … #15부터는」과 계획 3절의 「최소 완성본」이 범위 A와 어긋난다 | 명세 | 고쳤다 |
+
+검토 뒤에 다시 받은 출력은 이 절의 「근거의 원문과 계산」과 아래 「전체 검사와 타입 검사」다. `search/fuse.py`와 검색 결과 파일은 검토 뒤에 바꾸지 않았으므로 `make fuse`는 다시 실행하지 않았다. README의 판정 설명과 계획을 고친 뒤 `make eval`을 다시 실행했고, 표는 바뀌지 않았다(README 대조 검사가 아래에서 통과한다).
+
+**전체 검사와 타입 검사 (검토 뒤)**
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 127 items
+
+eval/test_bootstrap.py ......                                            [  4%]
+eval/test_metrics.py .........                                           [ 11%]
+eval/test_probes.py ......x....                                          [ 20%]
+eval/test_public_tool.py .......                                         [ 25%]
+eval/test_run_file.py .......                                            [ 31%]
+eval/test_table.py ................................                      [ 56%]
+corpus/test_data_counts.py ...                                           [ 59%]
+corpus/test_subset.py .........                                          [ 66%]
+search/test_fuse.py ....                                                 [ 69%]
+search/test_index.py ......                                              [ 74%]
+search/test_queries_readme.py ...                                        [ 76%]
+search/test_run.py ......                                                [ 81%]
+checks/test_log.py ..                                                    [ 82%]
+checks/test_log_block.py ..                                              [ 84%]
+checks/test_public_text.py ..........                                    [ 92%]
+embed/test_speed.py ..                                                   [ 93%]
+embed/test_vectors.py ........                                           [100%]
+
+======================= 126 passed, 1 xfailed in 31.98s ========================
 uv run mypy eval corpus search checks embed
 Success: no issues found in 34 source files
 ```

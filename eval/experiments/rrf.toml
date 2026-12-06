@@ -1,0 +1,16 @@
+# 결과 표의 한 줄(docs/00-PLAN.md 원칙 2). nori 줄과 ONNX Runtime 벡터 줄의 검색 결과 파일을 RRF(k = 60)로 합쳤다(이슈 #15).
+# 검색 결과 파일을 만든 설정(설정 파일과 두 입력의 해시, k, 받는 건수, 결과 건수)은 그 목록 파일 artifacts/runs/rrf.json에 있다.
+name = "RRF 결합: BM25 + nori와 벡터 검색(ONNX Runtime), k = 60"
+run = "artifacts/runs/rrf.trec"
+previous = "eval/experiments/vector_onnx.toml"
+# 작성자의 가설. 측정하기 전에 이슈 #15의 검사 지점에 적었다
+hypothesis = "RRF로 nori를 더하면 ONNX Runtime 벡터 줄보다 nDCG@10이 오른다. k = 60인 RRF는 두 입력 모두 61위 안에 든 문단을 한쪽에만 있는 문단보다 늘 앞에 두므로 상위 10건이 두 방식이 함께 찾은 문단으로 바뀌고, 그런 문단이 관련 문단일 가능성이 더 높다고 본다. Cormack 외 2009는 RRF가 가장 나은 입력보다 거의 언제나 낫다고 보고한다."
+
+# 판정 규칙(docs/00-PLAN.md 원칙 11). 숫자는 측정하기 전에 이슈 #15의 검사 지점에서 작성자가 승인했다.
+[rule]
+primary = "ndcg@10"     # 주된 지표
+watch = "recall@100"    # 함께 지켜볼 지표
+same = 0.01             # 「같음」의 허용 폭: 주된 지표의 95% 구간이 ±same 안이면 같음
+adopt = 0.0             # 채택의 문턱: 구간의 하한이 이 값보다 크면 채택, 상한이 -adopt보다 작으면 기각
+watch_drop = 0.01       # 지켜볼 지표가 내려도 되는 폭: 평균 차이가 -watch_drop보다 작으면 「지켜볼 지표 내림」
+posthoc = false         # 측정하기 전에 적은 규칙

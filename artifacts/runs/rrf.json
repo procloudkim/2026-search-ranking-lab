@@ -1,0 +1,14 @@
+{
+  "output": "artifacts/runs/rrf.trec",
+  "sha256": "5b5f90958d772f018265697a96597191db3819c74b9423d1ef5a54cc711f9e16",
+  "inputs": {
+    "search/rrf.toml": "52db5281ed6e73958b43512b830927afdda1ec46c8e2f1c5ed808131832036e5",
+    "artifacts/runs/nori.trec": "f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e",
+    "artifacts/runs/vector_onnx.trec": "21157e2c1e1fceee0d97a4851a93916bf9adf361f1e9f3bbdc8edf62751cdc13"
+  },
+  "rrf": {
+    "k": 60,
+    "depth": 100,
+    "size": 100
+  }
+}
