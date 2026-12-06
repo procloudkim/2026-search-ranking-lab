@@ -6922,3 +6922,79 @@ embed/test_vectors.py ........                                           [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 34 source files
 ```
+
+**커밋 b154f22 뒤**
+
+README의 RRF 문단이 질의 247의 상위 10건을 「비관련 문단」이라고 적었는데, 위 출력은 nDCG@10이 0이라는 것만 보인다. 판정이 없는 문단과 비관련으로 판정된 문단을 나누어 세었고, 상위 10건 가운데 판정이 있는 문단의 비율도 벡터 줄과 RRF 줄에서 비교했다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/rrf_judged.py
+"""#15: 질의 247의 RRF 상위 10건에서 비관련 판정과 판정 없음의 수, 그리고 상위 10건 가운데 판정이 있는 문단의 비율(벡터 줄과 RRF 줄). 저장소에 넣지 않는다."""
+from corpus.subset import REPO, read_qrels
+from eval.run_file import read_run
+from eval.table import QRELS
+
+qrels = read_qrels(QRELS)
+runs = {name: read_run(REPO / "artifacts" / "runs" / f"{name}.trec", qrels.keys()) for name in ("vector_onnx", "rrf")}
+top = runs["rrf"]["247"][:10]
+print("질의 247의 RRF 상위 10건: 관련", sum(qrels["247"].get(p) == 1 for p in top),
+      "비관련 판정", sum(qrels["247"].get(p) == 0 for p in top), "판정 없음", sum(p not in qrels["247"] for p in top))
+for name, run in runs.items():
+    pairs = [(q, p) for q in qrels for p in run.get(q, [])[:10]]
+    judged = sum(p in qrels[q] for q, p in pairs)
+    print(f"{name}: 상위 10건 {len(pairs)}개 가운데 판정이 있는 문단 {judged}개 ({judged / len(pairs):.3f})")
+```
+
+```
+$ PYTHONPATH=. uv run python <임시 폴더>/rrf_judged.py
+질의 247의 RRF 상위 10건: 관련 0 비관련 판정 4 판정 없음 6
+vector_onnx: 상위 10건 2130개 가운데 판정이 있는 문단 1355개 (0.636)
+rrf: 상위 10건 2130개 가운데 판정이 있는 문단 1490개 (0.700)
+```
+
+질의 247의 RRF 상위 10건에는 관련으로 판정된 문단이 없고, 비관련 판정이 4건, 판정 없음이 6건이다. README의 문장을 이 수에 맞게 고쳤다(사용자가 승인한 문안의 사실을 바로잡은 것이다). 상위 10건 가운데 판정이 있는 문단의 비율은 RRF 줄(0.700)이 벡터 줄(0.636)보다 높으므로, 판정이 없는 문단이 RRF 쪽에 더 많아 내린 것으로 보이지는 않는다. 원인의 추론은 그대로 둔다.
+
+사용자가 승인한 범위 A에 따라, 하지 않기로 한 여섯 이슈를 완료 조건의 상자를 채우지 않고 「not planned」로 닫았다. 닫는 댓글은 한 줄이고, 공개 글 검사를 거쳤다.
+
+```
+$ for n in 16 19 20 21 22 23; do gh api repos/procloudkim/2026-search-ranking-lab/issues/$n --jq '"#\(.number) \(.state) \(.state_reason) 댓글 \(.comments)개"'; done
+#16 closed not_planned 댓글 1개
+#19 closed not_planned 댓글 1개
+#20 closed not_planned 댓글 1개
+#21 closed not_planned 댓글 1개
+#22 closed not_planned 댓글 1개
+#23 closed not_planned 댓글 1개
+```
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 127 items
+
+eval/test_bootstrap.py ......                                            [  4%]
+eval/test_metrics.py .........                                           [ 11%]
+eval/test_probes.py ......x....                                          [ 20%]
+eval/test_public_tool.py .......                                         [ 25%]
+eval/test_run_file.py .......                                            [ 31%]
+eval/test_table.py ................................                      [ 56%]
+corpus/test_data_counts.py ...                                           [ 59%]
+corpus/test_subset.py .........                                          [ 66%]
+search/test_fuse.py ....                                                 [ 69%]
+search/test_index.py ......                                              [ 74%]
+search/test_queries_readme.py ...                                        [ 76%]
+search/test_run.py ......                                                [ 81%]
+checks/test_log.py ..                                                    [ 82%]
+checks/test_log_block.py ..                                              [ 84%]
+checks/test_public_text.py ..........                                    [ 92%]
+embed/test_speed.py ..                                                   [ 93%]
+embed/test_vectors.py ........                                           [100%]
+
+======================= 126 passed, 1 xfailed in 32.27s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 34 source files
+```
