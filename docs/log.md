@@ -5898,3 +5898,16 @@ embed/test_vectors.py ........                                           [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 30 source files
 ```
+
+**정한 것 (사용자, 2026-12-06, 개정을 반영한 뒤)**
+
+| 물은 것 | 정한 것 |
+|---|---|
+| 결정 기록의 티켓 | 단계마다 한 티켓(#8, #18, #23)에 두고, 그 단계의 줄마다 완료 조건을 한 줄씩 둔다. 계획 3절 아래 목록, 7절 검사 7, 9절 3번을 이에 맞게 고쳤다 |
+| 「적는 범위」와 「정한 것」 | 사용자가 정한 것은 작업 방식이 아니므로 계속 적는다. `CODING_STANDARDS.md`의 「적는 범위」에 넣었다 |
+
+```
+$ make test typecheck
+======================== 93 passed, 1 xfailed in 12.67s ========================
+Success: no issues found in 30 source files
+```
