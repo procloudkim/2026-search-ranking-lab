@@ -5475,3 +5475,28 @@ $ gh run view 47630015496 --json status,conclusion,headSha --jq '"\(.headSha[0:7
 마지막 `grep`은 아무것도 내지 않았다. 목록 파일 가운데 실험 설정 파일의 해시를 적은 것이 없으므로, 실험 설정 파일에 판정 칸을 더해도 깨지는 해시는 없다.
 
 D1로 계획과 어긋나게 된 이슈는 #20(재순위화 모델의 ONNX 전후)과 #21(후보 수별 지연 시간과 그림)이다. 두 이슈의 본문은 사용자의 지시가 있을 때 고친다. D2에서 한계로 적기로 한 것(sparse 벡터 검색과 다국어 검색은 확인한 뒤에, 문단 쪽 속성 추출과 멀티모달)을 README에 적는 일과 두 확인 작업은 아직 맡은 이슈가 없다. 4단계부터의 티켓 목록(D4)에 넣어 승인을 받는다. 계획 2절 원칙 11, 3절, 4.3절, 8절, 9절 4번에 이 절의 결정을 옮겼다.
+
+**일괄 승인 뒤에 한 것 (사용자, 2026-12-06)**
+
+사용자가 남은 제안을 한꺼번에 승인했다: 커밋 45c8765의 push, RSI 2회차 티켓의 발행과 #15 앞에 두기, #20 · #21의 본문 고침, 회고의 효과를 재는 값.
+
+- RSI 2회차는 이슈 #28로 `needs-triage` 라벨을 붙여 발행했다. 「검사 지점」 절은 구현 직전에 승인받는다. #15가 #28에 막히게 했다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다(`diff`의 `49d48 <`, 이슈 #25 · #26 때와 같다).
+- #20 · #21의 본문 첫 줄 다음에 「계획 3절의 『남은 일의 모양』에 따라 네 영역마다 얇은 조각을 다 만든 뒤로 미룬다」는 줄을 넣었다.
+- 회고의 효과를 재는 값: 이슈마다 표준 축의 첫 검토가 「위반」으로 보고한 항목의 수를 그 이슈 절의 「검토」에 적는다. 「판단」은 세지 않는다. 재검토를 했으면 그 위반 수도 적는다. 이슈 #14는 첫 검토 5건, 재검토 4건이다(이슈 #14 절의 「검토」와 「재검토」). 이슈 하나가 한 값이고 검토자가 항목을 묶는 방식에 따라 수가 달라지므로, 몇 이슈의 값을 모은 뒤에 비교한다.
+
+```
+$ git log origin/main..HEAD --oneline && git push origin main 2>&1 | tail -1 && sleep 5 && gh run list --limit 1 --json databaseId,headSha,status --jq '.[] | "\(.databaseId) \(.headSha[0:7]) \(.status)"'
+45c8765 이슈 #14 세션의 회고 네 가지와, 남은 일의 범위 · 줄마다의 A/B 판정 · RSI 2회차를 앞당긴 결정을 계획에 반영
+   076ce83..45c8765  main -> main
+47631588127 45c8765 in_progress
+$ T='[1단계] `make eval`의 재귀적 자가 개선 2회차: 줄마다 A/B 판정과 함께 지켜볼 지표' && printf '%s\n' "$T" > <임시 폴더>/title-rsi2.txt && uv run python -m checks.public_text issue <임시 폴더>/title-rsi2.txt && uv run python -m checks.public_text issue <임시 폴더>/ticket-rsi2.md && gh issue create --title "$T" --body-file <임시 폴더>/ticket-rsi2.md --label needs-triage
+https://github.com/procloudkim/2026-search-ranking-lab/issues/28
+$ R=repos/procloudkim/2026-search-ranking-lab && id=$(gh api $R/issues/28 --jq .id) && gh api --method POST $R/issues/15/dependencies/blocked_by -F issue_id=$id --jq .number && gh api $R/issues/15/dependencies/blocked_by --jq '[.[] | "\(.number) \(.state)"]' && gh issue view 28 --json labels --jq '[.labels[].name]' && diff <(gh issue view 28 --json body --jq .body) <임시 폴더>/ticket-rsi2.md && echo "본문 같음"
+15
+["12 closed","14 closed","27 open","28 open"]
+["needs-triage"]
+49d48
+< 
+```
+
+`diff`가 0이 아닌 값으로 끝나서 「본문 같음」은 나오지 않았다. #20 · #21은 이슈마다 본문을 받아 첫 줄 다음에 위의 줄을 넣고, 공개 글 검사를 거쳐 올린 뒤 그 줄이 있는지 셌다(두 이슈 모두 1).
