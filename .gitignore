@@ -2,6 +2,8 @@
 __pycache__/
 .pytest_cache/
 .mypy_cache/
+# 하위 에이전트의 브라우저(Playwright)가 작업 폴더에 남기는 기록
+.playwright-mcp/
 # 말뭉치와 부분집합은 ~/.cache/search-ranking-lab/에 둔다(docs/00-PLAN.md 4.1절 14번)
 *.jsonl
 *.jsonl.gz

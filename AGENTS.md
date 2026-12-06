@@ -2,6 +2,7 @@
 
 - 정본은 `docs/00-PLAN.md`다. 작업을 시작하기 전에 읽는다.
 - 완료 검사: `make eval`(0단계에서 만든다). 통과는 실행한 명령과 출력으로 보인다.
+- 티켓의 「검사 지점」 초안은 `docs/agents/seams.md`의 다섯 항목을 채워서 쓴다.
 - 색인 데이터, 모델 파일, 말뭉치는 `~/.cache/search-ranking-lab/`에 둔다. 프로젝트 폴더(`/mnt/d`)에 두지 않는다.
 - 이 PC에는 Docker와 외장 GPU가 없다. OpenSearch는 단독 실행한다.
 - `git push`, 원격 저장소 변경, 이슈 발행은 사용자가 지시할 때만 한다. `git stash`는 쓰지 않는다.
