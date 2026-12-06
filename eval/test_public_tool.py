@@ -4,6 +4,7 @@
 도구는 순위를 점수로 정하므로, 순위가 높을수록 큰 점수를 주고 같은 점수는 만들지 않는다.
 작은 예제 하나와, 저장소에 둔 검색 결과 파일(artifacts/runs/*.trec) 하나하나를 대조한다.
 결과 표의 줄마다 도구의 질의별 nDCG@10으로 따로 센 오른 · 내린 · 같은 질의의 수도 make eval의 수와 대조한다(이슈 #26).
+판정 표의 지켜볼 지표(Recall@100 등)가 오른 · 내린 · 같은 질의의 수도 도구의 질의별 값으로 따로 세어 대조한다(이슈 #28).
 """
 
 from collections.abc import Mapping, Sequence
@@ -93,26 +94,30 @@ def test_run_file_matches_public_tool(run_path: Path) -> None:
 
 def test_counts_of_each_row_match_counts_from_public_tool_values() -> None:
     # 이슈 #26: 결과 표의 줄마다, 도구가 낸 질의별 nDCG@10으로 따로 센 세 수가 make eval의 세 수와 같다.
+    # 이슈 #28: 판정 표의 줄마다, 그 줄의 지켜볼 지표를 도구의 질의별 값으로 따로 센 세 수가 make eval의 세 수와 같다.
     qrels_path = REPO / "data" / "miracl-ko-dev" / "qrels.miracl-v1.0-ko-dev.tsv"
     tool_qrels = list(ir_measures.read_trec_qrels(str(qrels_path)))  # type: ignore[no-untyped-call]
 
-    def tool_ndcg(run: str) -> dict[str, float]:
+    def tool_values(run: str, metric: str) -> dict[str, float]:
         tool_run = list(ir_measures.read_trec_run(str(REPO / run)))  # type: ignore[no-untyped-call]
-        return {metric.query_id: metric.value for metric in ir_measures.iter_calc([nDCG @ 10], tool_qrels, tool_run)}
+        measure = TOOL_MEASURES[metric]
+        return {value.query_id: value.value for value in ir_measures.iter_calc([measure], tool_qrels, tool_run)}
 
     measured = rows()
     runs = {path: config["run"] for path, config, *_ in measured}
-    checked = 0
-    for path, config, _, _, counts in measured:
-        if counts is None:  # 기준선 줄
+    checked = []
+    for path, config, _, _, counts, judgment in measured:
+        if counts is None or judgment is None:  # 기준선 줄
             continue
-        after, before = tool_ndcg(runs[path]), tool_ndcg(runs[config["previous"]])
-        assert after.keys() == before.keys() == {judgment.query_id for judgment in tool_qrels}
-        diffs = [after[query] - before[query] for query in after]
-        expected = (
-            sum(d > TOLERANCE for d in diffs), sum(d < -TOLERANCE for d in diffs), sum(abs(d) <= TOLERANCE for d in diffs)
-        )
-        assert counts == expected, path
-        assert sum(counts) == len(after), path
-        checked += 1
-    assert checked == len(measured) - 1
+        _, _, _, watch_counts = judgment
+        for metric, found in (("ndcg@10", counts), (config["rule"]["watch"], watch_counts)):
+            after, before = tool_values(runs[path], metric), tool_values(runs[config["previous"]], metric)
+            assert after.keys() == before.keys() == {qrel.query_id for qrel in tool_qrels}
+            diffs = [after[query] - before[query] for query in after]
+            expected = (
+                sum(d > TOLERANCE for d in diffs), sum(d < -TOLERANCE for d in diffs), sum(abs(d) <= TOLERANCE for d in diffs)
+            )
+            assert found == expected, (path, metric)
+            assert sum(found) == len(after), (path, metric)
+            checked.append(metric)
+    assert len(checked) == 2 * (len(measured) - 1)

@@ -5911,3 +5911,440 @@ $ make test typecheck
 ======================== 93 passed, 1 xfailed in 12.67s ========================
 Success: no issues found in 30 source files
 ```
+
+### 이슈 #28: `make eval`이 줄마다 A/B 판정과 함께 지켜볼 지표를 쓴다 (평가 출력 개선 2회차)
+
+이 티켓은 `make eval`(평가 도구)을 평가 출력 개선의 2회차로 고친다. 고친 것은 평가 도구이고 검색 설정은 바꾸지 않았다. 이 절의 수치를 보고 검색 설정을 고르지 않는다(원칙 6).
+
+**정한 것 (사용자, 2026-12-06)**
+
+사용자가 「검사 지점」 절의 초안에 딸린 네 질문에 모두 권장안을 골랐다. 셋째 질문의 답은 초안의 나머지(탐침마다 기대 판정, 「드러냄」을 세는 규칙, 검증 네 가지)에 대한 승인이기도 하다. 아래 표의 마지막 두 줄은 검토 뒤에 정했다.
+
+| 물은 것 | 정한 것 |
+|---|---|
+| 판정 규칙의 숫자 | 주된 지표 nDCG@10, 「같음」의 허용 폭 0.01, 채택의 문턱 0, 함께 지켜볼 지표 Recall@100, 그 지표가 내려도 되는 폭 0.01. 탐침과 이미 잰 세 줄에만 적용하고, #15부터는 줄마다 그 티켓에서 승인한다 |
+| 판정 칸의 모양 | 구간 전체가 0보다 아래인 줄에 「기각」을 더한다(티켓과 원칙 11의 세 판정에 없던 이름). 지켜볼 지표의 평균 차이가 내려도 되는 폭보다 내리면 판정을 「지켜볼 지표 내림」으로 덮어쓴다 |
+| 규칙을 정하기 전에 잰 세 줄 | 「사후」로 판정한다. 세 설정 파일에 같은 숫자의 규칙과 `posthoc = true`를 넣고 판정 칸에 「(사후)」를 붙인다 |
+| 다음 회차의 탐침 | 꼬리 위험(P7): 판정은 채택인데 직전 줄에서 맞히던 질의가 0이 된 변화 |
+| 가설과 측정 전 승인을 맡을 이슈 (검토 뒤) | #15의 완료 조건에 한 줄을 더한다: 측정하기 전에 이 줄의 가설(설정 파일의 `hypothesis` 칸)과 `[rule]`의 숫자를 검사 지점과 함께 승인받아 설정 파일에 적는다 |
+| 3회차 티켓 (검토 뒤) | 지금은 발행하지 않는다. 작업 기록과 P7의 strict xfail로만 남긴다 |
+
+판정 규칙의 순서와 경계, 탐침마다 만든 방법과 반올림 전 값과 기대 판정은 이슈 #28 본문의 「검사 지점」 절에 있다. 숫자를 제안하기 전에 이 세션이 벡터 줄과 ONNX Runtime 줄의 반올림 전 값을 보았다는 것도 그 절에 적었다. 같음 폭과 내려도 되는 폭을 0.005 · 0.01 · 0.02 가운데 무엇으로 해도 탐침의 판정은 같다(아래 출력). 그래서 탐침의 수는 규칙의 구조를 검증하고 숫자를 검증하지 않는다. 이 출력은 검토 뒤에, 구현한 `verdict`와 탐침 함수로 받았다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
+
+```
+$ cat <임시 폴더>/options28.py
+"""#28: 같음 폭과 내려도 되는 폭의 세 안에서 탐침 일곱 개의 판정을 내고, 판정이 바뀌는 지점을 낸다. 저장소에 넣지 않는다."""
+from eval.bootstrap import paired_bootstrap
+from eval.table import verdict
+from eval.test_probes import (
+    BASELINE, NORI, _per_query, _reversed, cancelling, cut_at_10, emptied, one_query_down, swap_9_and_10,
+)
+
+PROBES = {
+    "P1": NORI, "P2": cancelling(), "P3": one_query_down(), "P4": _reversed(BASELINE),
+    "P5": cut_at_10(), "P6": swap_9_and_10(), "P7": emptied(),
+}
+values = {
+    name: (
+        paired_bootstrap(_per_query(probe), _per_query(BASELINE)),
+        paired_bootstrap(_per_query(probe, "recall@100"), _per_query(BASELINE, "recall@100")),
+    )
+    for name, probe in PROBES.items()
+}
+for width in (0.005, 0.01, 0.02):
+    rule = {"primary": "ndcg@10", "watch": "recall@100", "same": width, "adopt": 0.0, "watch_drop": width, "posthoc": False}
+    print(f"같음 폭 = 내려도 되는 폭 = {width}:", {name: verdict(*pair, rule) for name, pair in values.items()})
+# 같음이 되는 가장 작은 폭은 max(-하한, 상한)이고, 지켜볼 지표 내림이 풀리는 폭은 -(평균 차이)다
+for name in ("P2", "P3", "P6"):
+    _, low, high = values[name][0]
+    print(name, "같음이 되는 가장 작은 같음 폭:", f"{max(-low, high):.5f}")
+print("P5 지켜볼 지표 내림이 풀리는 가장 작은 내려도 되는 폭:", f"{-values['P5'][1][0]:.5f}")
+$ PYTHONPATH=. uv run python <임시 폴더>/options28.py
+같음 폭 = 내려도 되는 폭 = 0.005: {'P1': '채택', 'P2': '보류', 'P3': '같음', 'P4': '기각', 'P5': '지켜볼 지표 내림', 'P6': '같음', 'P7': '채택'}
+같음 폭 = 내려도 되는 폭 = 0.01: {'P1': '채택', 'P2': '보류', 'P3': '같음', 'P4': '기각', 'P5': '지켜볼 지표 내림', 'P6': '같음', 'P7': '채택'}
+같음 폭 = 내려도 되는 폭 = 0.02: {'P1': '채택', 'P2': '보류', 'P3': '같음', 'P4': '기각', 'P5': '지켜볼 지표 내림', 'P6': '같음', 'P7': '채택'}
+P2 같음이 되는 가장 작은 같음 폭: 0.06586
+P3 같음이 되는 가장 작은 같음 폭: 0.00159
+P6 같음이 되는 가장 작은 같음 폭: 0.00007
+P5 지켜볼 지표 내림이 풀리는 가장 작은 내려도 되는 폭: 0.21558
+```
+
+탐침의 반올림 전 값은 아래 스크립트로 냈다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다. P6 · P7 후보는 둘째 스크립트로 냈다. 기대 판정의 근거가 되는 값(P2 · P3 · P6의 구간, P5의 84, P6의 질의 1003, P7의 하한과 0이 된 질의 13)은 `eval/test_probes.py`의 `test_probes_are_built_as_specified`가 단언한다.
+
+```
+$ cat <임시 폴더>/facts28.py
+"""#28 검사 지점 초안을 위한 사실: 탐침과 지금 줄의 반올림 전 값. 저장소에 넣지 않는다."""
+from eval.bootstrap import paired_bootstrap
+from eval.test_probes import BASELINE, NORI, QRELS, QUERIES, _counts, _per_query, _reversed, cancelling, cut_at_10, one_query_down
+from eval.metrics import evaluate
+from eval.run_file import read_run
+from corpus.subset import REPO
+
+def runs(name):
+    return read_run(REPO / "artifacts" / "runs" / f"{name}.trec", QRELS.keys())
+
+def show(name, after, before):
+    for m in ("ndcg@10", "recall@100", "mrr@10"):
+        a, b = _per_query(after, m), _per_query(before, m)
+        mean, lo, hi = paired_bootstrap(a, b)
+        diffs = [x - y for x, y in zip(a, b)]
+        print(f"{name} {m}: mean {mean!r} lo {lo!r} hi {hi!r} up {sum(d>1e-12 for d in diffs)} down {sum(d<-1e-12 for d in diffs)} min {min(diffs):+.4f}")
+
+for name, probe in [("P1", NORI), ("P2", cancelling()), ("P3", one_query_down()), ("P4", _reversed(BASELINE)), ("P5", cut_at_10())]:
+    show(name, probe, BASELINE)
+show("vector", runs("vector"), BASELINE)
+show("vector_onnx", runs("vector_onnx"), runs("vector"))
+$ PYTHONPATH=. uv run python <임시 폴더>/facts28.py
+P1 ndcg@10: mean 0.23996105134967177 lo 0.19503035365895025 hi 0.28631542076719435 up 126 down 24 min -0.6438
+P1 recall@100: mean 0.3447655630754222 lo 0.29103566686313165 hi 0.39886113820972974 up 109 down 1 min -1.0000
+P1 mrr@10: mean 0.18876592890677396 lo 0.1336475333482376 hi 0.2449405693419778 up 103 down 28 min -0.8333
+P2 ndcg@10: mean 0.0021556332553149655 lo -0.0627489894108802 hi 0.06586109568125051 up 81 down 68 min -1.0000
+P2 recall@100: mean 0.21917498255526424 lo 0.16932178932178932 hi 0.2694270251136448 up 66 down 1 min -1.0000
+P2 mrr@10: mean -0.041795215738877706 lo -0.1113713764065877 hi 0.027564833445115133 up 66 down 69 min -1.0000
+P3 ndcg@10: mean -0.0005297893960043909 lo -0.0015893681880131728 hi 0.0 up 0 down 1 min -0.1128
+P3 recall@100: mean 0.0 lo 0.0 hi 0.0 up 0 down 0 min +0.0000
+P3 mrr@10: mean -0.0004694835680751174 lo -0.0014084507042253524 hi 0.0 up 0 down 1 min -0.1000
+P4 ndcg@10: mean -0.32337981996502757 lo -0.3775124992880476 hi -0.2720955073680667 up 6 down 115 min -1.0000
+P4 recall@100: mean 0.0 lo 0.0 hi 0.0 up 0 down 0 min +0.0000
+P4 mrr@10: mean -0.3683079961248975 lo -0.42788727736791116 hi -0.30975473209628135 up 6 down 114 min -1.0000
+P5 ndcg@10: mean 0.0 lo 0.0 hi 0.0 up 0 down 0 min +0.0000
+P5 recall@100: mean -0.21558339938621626 lo -0.2593907129646566 hi -0.1727927667012174 up 0 down 84 min -1.0000
+P5 mrr@10: mean 0.0 lo 0.0 hi 0.0 up 0 down 0 min +0.0000
+vector ndcg@10: mean 0.35609092722536584 lo 0.30468912537432635 hi 0.40764184123077174 up 145 down 20 min -0.6438
+vector recall@100: mean 0.3664400544682235 lo 0.3121249974595045 hi 0.41960254794761837 up 111 down 1 min -0.3333
+vector mrr@10: mean 0.3691649899396378 lo 0.30765486437141365 hi 0.4320684756688277 up 127 down 18 min -0.8333
+vector_onnx ndcg@10: mean 2.6361499659066645e-05 lo 0.0 hi 7.908449897719994e-05 up 1 down 0 min +0.0000
+vector_onnx recall@100: mean 0.0 lo 0.0 hi 0.0 up 0 down 0 min +0.0000
+vector_onnx mrr@10: mean 0.0 lo 0.0 hi 0.0 up 0 down 0 min +0.0000
+$ cat <임시 폴더>/facts28b.py
+"""#28 새 탐침 후보(P6 · P7)의 반올림 전 값. 저장소에 넣지 않는다."""
+from eval.bootstrap import paired_bootstrap
+from eval.test_probes import BASELINE, NORI, QRELS, QUERIES, _per_query
+
+def rel(q, p):
+    return QRELS[q].get(p, 0) > 0
+
+# P6: 10위가 관련 문단이고 9위가 아닌 첫 질의(ID 순)의 9위와 10위를 맞바꾼다
+q6 = next(q for q in QUERIES if len(BASELINE.get(q, [])) >= 10 and rel(q, BASELINE[q][9]) and not rel(q, BASELINE[q][8]))
+r = list(BASELINE[q6]); r[8], r[9] = r[9], r[8]
+p6 = {**BASELINE, q6: r}
+# P7: nori에서, 기준선의 nDCG@10이 0보다 큰 질의 가운데 ID 순 처음 10개의 결과를 비운다
+base = dict(zip(QUERIES, _per_query(BASELINE)))
+emptied = [q for q in QUERIES if base[q] > 0][:10]
+p7 = {q: rk for q, rk in NORI.items() if q not in emptied}
+for name, probe in [("P6", p6), ("P7", p7)]:
+    for m in ("ndcg@10", "recall@100"):
+        a, b = _per_query(probe, m), _per_query(BASELINE, m)
+        mean, lo, hi = paired_bootstrap(a, b)
+        d = [x - y for x, y in zip(a, b)]
+        zeroed = sum(1 for x, y in zip(a, b) if y > 0 and x == 0)
+        print(f"{name} {m}: mean {mean!r} lo {lo!r} hi {hi!r} up {sum(x>1e-12 for x in d)} down {sum(x<-1e-12 for x in d)} 0이 된 질의 {zeroed}")
+print("P6 질의", q6, "P7 비운 질의", emptied)
+# nori 자체에서 기준선 > 0 이고 nori = 0 인 질의
+n = _per_query(NORI)
+print("nori에서 0이 된 질의", sum(1 for x, y in zip(n, _per_query(BASELINE)) if y > 0 and x == 0))
+$ PYTHONPATH=. uv run python <임시 폴더>/facts28b.py
+P6 ndcg@10: mean 2.1929405668975933e-05 lo 0.0 hi 6.57882170069278e-05 up 1 down 0 0이 된 질의 0
+P6 recall@100: mean 0.0 lo 0.0 hi 0.0 up 0 down 0 0이 된 질의 0
+P7 ndcg@10: mean 0.2019324221118725 lo 0.1499140386207326 hi 0.25386927285911903 up 121 down 33 0이 된 질의 13
+P7 recall@100: mean 0.2978172062679105 lo 0.2335577945789214 hi 0.36121583033554866 up 107 down 11 0이 된 질의 11
+P6 질의 1003 P7 비운 질의 ['1003', '1009', '1010', '1019', '1021', '1033', '1058', '1059', '1068', '1076']
+nori에서 0이 된 질의 3
+```
+
+P3의 상한과 ONNX Runtime 줄 · P6의 하한은 반올림한 값이 아니라 정확히 `0.0`이다. 그래서 반올림 전 값으로 판정하는지와 0에서의 경계는 탐침이 아니라 판정 함수에 손으로 만든 값을 넣는 검사로 본다(검사 지점). P7의 「0이 된 질의」 13개는 비운 10개와, nori에서 원래 0이 된 3개다.
+
+티켓 본문의 「검사 지점」 절을 승인한 글로 바꾸고 라벨을 `ready-for-agent`로 바꾸었다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다.
+
+```
+$ uv run python -m checks.public_text issue <임시 폴더>/28-new.md && echo "공개 글 검사 통과"
+공개 글 검사 통과
+$ gh issue edit 28 --body-file <임시 폴더>/28-new.md && gh issue edit 28 --remove-label needs-triage --add-label ready-for-agent && diff <(gh issue view 28 --json body --jq .body) <임시 폴더>/28-new.md; gh issue view 28 --json labels --jq '[.labels[].name]'
+https://github.com/procloudkim/2026-search-ranking-lab/issues/28
+https://github.com/procloudkim/2026-search-ranking-lab/issues/28
+82d81
+< 
+["ready-for-agent"]
+```
+
+**자기 평가: 바꾸기 전 값**
+
+`eval/table.py`를 고치기 전에 README의 기존 두 표 부분의 해시를 받았다. 시작 표시가 같은 앞부분으로 시작하므로, `sed`의 시작 패턴은 표마다 끝 표시의 이름까지 넣어 좁혔다(이슈 #26 절).
+
+```
+$ git status --short && sed -n '/<!-- make eval이 이 줄부터 「결과 표 끝」/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum | tee <임시 폴더>/before-results.sha && sed -n '/<!-- make eval이 이 줄부터 「질의별 변화 표 끝」/,/<!-- 질의별 변화 표 끝 -->/p' README.md | sha256sum | tee <임시 폴더>/before-counts.sha && bash -c 'time make eval' 2>&1 | tail -4
+7c0c5b6140844d417b33365c9457cc6679cb39435a06cb65350b90fc6d28a348  -
+5b11c00e5accda4d32633526dc5b252b88be31cbbe9f42f33f05d1406ce17841  -
+
+real	0m1.585s
+user	0m1.158s
+sys	0m0.059s
+```
+
+`git status --short`는 아무것도 내지 않았다. 그다음 `eval/test_probes.py`만 2회차의 판정으로 고치고(P1 ~ P3에 기대 판정을 더하고, P5의 판정을 판정 표의 칸으로 바꾸고, P6 · P7을 더했다), 고치지 않은 `eval/table.py`로 돌렸다. 탐침 줄의 설정 파일에 넣은 `[rule]` 표는 지금의 `eval/table.py`가 읽지 않고 지나간다.
+
+```
+$ git status --short; uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|ERROR|passed|failed|^E +[A-Za-z]+Error" | grep -v "^FAILED" | sed 's/^\(E *[A-Za-z]*Error\).*/\1/'; git status --short
+ M eval/test_probes.py
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] FAILED [  9%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] FAILED [ 18%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] FAILED [ 27%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 36%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] FAILED [ 45%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P6 \uc9c8\uc758 \ud558\ub098\uac00 \uc870\uae08 \uc624\ub984] FAILED [ 54%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P7 \ud3c9\uade0\uc740 \ucc44\ud0dd\uc778\ub370 \ub9de\ud788\ub358 \uc9c8\uc758\uac00 0\uc774 \ub428] XFAIL [ 63%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 72%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [ 81%]
+eval/test_probes.py::test_p5_judge_is_true_only_when_the_output_has_the_watch_verdict_and_the_true_recall_count PASSED [ 90%]
+eval/test_probes.py::test_p7_judge_is_true_only_when_the_output_has_the_true_zeroed_count PASSED [100%]
+=================================== FAILURES ===================================
+E       AssertionError
+E       AssertionError
+E       AssertionError
+E       AssertionError
+E       AssertionError
+==================== 5 failed, 5 passed, 1 xfailed in 4.31s ====================
+ M eval/test_probes.py
+```
+
+바꾸기 전에 드러낸 탐침은 일곱 개 가운데 하나(P4)다. 실패한 다섯은 모두 예외가 아니라 단언에서 실패했다. 1회차는 1회차의 판정으로 다섯 개 가운데 넷을 드러내고 끝났다. 2회차의 판정은 P1 ~ P3에 판정 칸을 더 요구하고 P5 · P6을 새로 세므로, 같은 코드에서 넷이 하나가 되었다. 검사 파일을 돌린 앞뒤로 `git status`가 같아서, 판정이 진짜 README를 고치지 않은 것도 보였다.
+
+**수정**
+
+- `eval/table.py`: 판정 함수 `verdict`(검사 지점의 순서와 경계)와, 설정 파일의 `[rule]`을 읽고 칸이 빠지거나 더 있거나 값이 맞지 않으면 멈추는 `_rule`을 더했다. `rows()`는 nDCG@10만이 아니라 세 지표의 질의별 값을 모두 두고, 기준선이 아닌 줄마다 그 줄의 규칙이 가리키는 두 지표로 직전 줄과의 차이와 95% 구간(`paired_bootstrap`), 판정, 지켜볼 지표의 오른 · 내린 · 같은 수(`count_changes`)를 내어 줄의 여섯째 칸에 둔다. 기준선 줄의 그 칸은 `None`이다. `previous`를 먼저 확인하고 그 뒤에 규칙을 확인한다. `build_verdict_table`이 판정 표를 만들고, `with_tables`와 `main`은 세 표를 쓰고 출력한다. 숫자의 기본값은 두지 않았다.
+- `eval/experiments/`의 `nori.toml` · `vector.toml` · `vector_onnx.toml`: 승인한 숫자의 `[rule]`과 `posthoc = true`를 더했다. `baseline.toml`은 고치지 않았다.
+- `README.md`: 질의별 변화 절 다음에 「줄마다 판정」 절(판정의 순서와 경계, 「(사후)」의 뜻)과 새 표시 한 쌍을 두었다. 「역할」과 「진행 상황」에서 #28을 앞으로 할 일로 적은 두 문장을 고쳤다. 기존 두 표시 사이의 글은 바꾸지 않았다.
+- 검사: `eval/test_table.py`에 판정 함수를 손으로 정한 값 열 가지로 보는 검사(각각 `posthoc`일 때 「(사후)」가 붙는지도 본다), 규칙이 잘못된 여섯 경우에 멈추는 검사, 판정 표의 글을 보는 검사를 더했다. 판정 표의 검사는 셋째 줄의 주된 지표와 지켜볼 지표를 바꾸고(MRR@10, nDCG@10) 숫자도 바꾸어, 그 줄의 설정 파일에서 읽는지 본다. 기대값은 이슈 #26 절과 위 스크립트의 P4 값이다. 검사 3의 자식 프로세스는 판정 표의 글도 낸다. 잘못된 `previous`의 검사는 둘째 설정 파일에 규칙을 넣고 멈춘 이유가 `previous`인지 본다. `eval/test_public_tool.py`는 줄마다 지켜볼 지표의 세 수도 공개 평가 도구로 따로 세어 대조한다.
+- `docs/00-PLAN.md`: 원칙 11의 판정 이름에 기각을 더하고, 3절 1단계의 상태, 4.1절 25번(판정 규칙), 4.3절의 판정 규칙 줄, 6절의 `eval/` 줄을 고쳤다.
+
+**검증 (수치)**
+
+바꾼 뒤의 `make eval`이다. 앞의 두 표는 바꾸기 전과 같으므로 판정 표만 옮겼다. 기존 두 표 부분의 해시는 바꾸기 전의 값과 같다.
+
+```
+$ bash -c 'time make eval' > <임시 폴더>/after-eval.txt 2>&1; cat <임시 폴더>/after-eval.txt | tail -9; sed -n '/<!-- make eval이 이 줄부터 「결과 표 끝」/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum; sed -n '/<!-- make eval이 이 줄부터 「질의별 변화 표 끝」/,/<!-- 질의별 변화 표 끝 -->/p' README.md | sha256sum; cat <임시 폴더>/before-results.sha <임시 폴더>/before-counts.sha
+| 줄 | 직전 줄 | 판정 | 판정 규칙 | 주된 지표의 차이 [95% 구간] | 지켜볼 지표의 차이 [95% 구간] | 지켜볼 지표가 오른 질의 | 지켜볼 지표가 내린 질의 | 지켜볼 지표가 같은 질의 |
+|---|---|---|---|---|---|---|---|---|
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 채택 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 지켜볼 지표 평균 ≥ -0.01 | nDCG@10 +0.2400 [+0.1950, +0.2863] | Recall@100 +0.3448 [+0.2910, +0.3989] | 109 | 1 | 103 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 채택 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 지켜볼 지표 평균 ≥ -0.01 | nDCG@10 +0.3561 [+0.3047, +0.4076] | Recall@100 +0.3664 [+0.3121, +0.4196] | 111 | 1 | 101 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | multilingual-e5-small 벡터 검색 (근사, HNSW) | 같음 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 지켜볼 지표 평균 ≥ -0.01 | nDCG@10 +0.0000 [+0.0000, +0.0001] | Recall@100 +0.0000 [+0.0000, +0.0000] | 0 | 0 | 213 |
+
+real	0m2.523s
+user	0m2.084s
+sys	0m0.076s
+7c0c5b6140844d417b33365c9457cc6679cb39435a06cb65350b90fc6d28a348  -
+5b11c00e5accda4d32633526dc5b252b88be31cbbe9f42f33f05d1406ce17841  -
+7c0c5b6140844d417b33365c9457cc6679cb39435a06cb65350b90fc6d28a348  -
+5b11c00e5accda4d32633526dc5b252b88be31cbbe9f42f33f05d1406ce17841  -
+```
+
+`make eval`을 한 번 더 실행해도 README의 해시가 바뀌지 않았다.
+
+```
+$ sha256sum README.md; make eval >/dev/null && sha256sum README.md
+0ee5dd311ef994522e5388f4a06057b9d9ee4f53b131fc75e008679e5a9899b0  README.md
+0ee5dd311ef994522e5388f4a06057b9d9ee4f53b131fc75e008679e5a9899b0  README.md
+```
+
+바꾼 뒤의 탐침 검사다. 드러낸 탐침은 일곱 개 가운데 여섯(P1 ~ P6)이고, P7은 예정대로 놓쳤다. P5의 strict xfail 표시는 지웠다. P7은 판정이 예외가 아니라 단언에서 실패한다.
+
+```
+$ uv run pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|ERROR|passed|failed"
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] PASSED [  9%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] PASSED [ 18%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] PASSED [ 27%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 36%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] PASSED [ 45%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P6 \uc9c8\uc758 \ud558\ub098\uac00 \uc870\uae08 \uc624\ub984] PASSED [ 54%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P7 \ud3c9\uade0\uc740 \ucc44\ud0dd\uc778\ub370 \ub9de\ud788\ub358 \uc9c8\uc758\uac00 0\uc774 \ub428] XFAIL [ 63%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 72%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [ 81%]
+eval/test_probes.py::test_p5_judge_is_true_only_when_the_output_has_the_watch_verdict_and_the_true_recall_count PASSED [ 90%]
+eval/test_probes.py::test_p7_judge_is_true_only_when_the_output_has_the_true_zeroed_count PASSED [100%]
+======================== 10 passed, 1 xfailed in 6.59s =========================
+$ uv run pytest eval/test_probes.py --runxfail -k "P7 and reveals" -q -p no:cacheprovider 2>&1 | grep -E "^E +[A-Za-z]+Error|passed|failed" | sed 's/^\(E *[A-Za-z]*Error\).*/\1/' | head -3
+E       AssertionError
+1 failed, 10 deselected in 1.06s
+```
+
+공개 평가 도구와의 대조(줄마다 nDCG@10과 지켜볼 지표 Recall@100의 세 수), 해시 시드가 다른 두 프로세스의 판정 표, README 대조다. 지켜볼 지표의 세 수는 nori 109 / 1 / 103, 벡터 111 / 1 / 101, ONNX Runtime 0 / 0 / 213이다(위 판정 표).
+
+```
+$ uv run pytest "eval/test_public_tool.py::test_counts_of_each_row_match_counts_from_public_tool_values" "eval/test_table.py::test_table_values_are_the_same_in_two_new_processes_and_read_only_repository_files" "eval/test_table.py::test_readme_has_the_table_that_make_eval_makes" -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|passed|failed"
+eval/test_public_tool.py::test_counts_of_each_row_match_counts_from_public_tool_values PASSED [ 33%]
+eval/test_table.py::test_table_values_are_the_same_in_two_new_processes_and_read_only_repository_files PASSED [ 66%]
+eval/test_table.py::test_readme_has_the_table_that_make_eval_makes PASSED [100%]
+============================== 3 passed in 9.75s ===============================
+```
+
+**검사가 실패할 수 있는지**
+
+`eval/table.py`와 README를 저장소 밖에 복사해 두고 한 곳씩 일부러 망가뜨린 뒤 관련 검사 세 파일을 돌리고, 복사본으로 되돌렸다. 이 확인은 손으로 한 번 했다. 명령이 2분 제한을 넘어 M5부터는 백그라운드에서 끝났고, 아래는 그 출력 파일의 내용이다.
+
+```
+$ cp eval/table.py <임시 폴더>/table.py.bak && cp README.md <임시 폴더>/README.md.bak && run() { uv run pytest eval/test_table.py eval/test_public_tool.py eval/test_probes.py -q -p no:cacheprovider 2>&1 | grep -E "^FAILED|passed|failed" | sed 's/ - .*//'; } && echo "== M1: 같음을 지켜볼 지표보다 먼저 봄" && python3 - <<'PY'
+import pathlib
+p = pathlib.Path("eval/table.py"); s = p.read_text(encoding="utf-8")
+old = '''    if watch[0] < -rule["watch_drop"]:
+        found = "지켜볼 지표 내림"
+    elif -rule["same"] <= low and high <= rule["same"]:
+        found = "같음"
+'''
+new = '''    if -rule["same"] <= low and high <= rule["same"]:
+        found = "같음"
+    elif watch[0] < -rule["watch_drop"]:
+        found = "지켜볼 지표 내림"
+'''
+assert s.count(old) == 1; p.write_text(s.replace(old, new), encoding="utf-8")
+PY
+run; cp <임시 폴더>/table.py.bak eval/table.py; \
+echo "== M2: 채택의 경계를 닫힌 부등호로 바꿈"; sed -i 's/    elif low > rule\["adopt"\]:/    elif low >= rule["adopt"]:/' eval/table.py; grep -c 'low >= rule\["adopt"\]' eval/table.py; run; cp <임시 폴더>/table.py.bak eval/table.py; \
+echo "== M3: 지켜볼 지표의 세 수를 주된 지표로 셈"; sed -i 's/count_changes(after\[rule\["watch"\]\], before\[rule\["watch"\]\])/count_changes(after[rule["primary"]], before[rule["primary"]])/' eval/table.py; grep -c 'count_changes(after\[rule\["primary"\]\]' eval/table.py; run; cp <임시 폴더>/table.py.bak eval/table.py; \
+echo "== M4: 판정을 기준선과 비교해 냄"; sed -i 's/        primary = paired_bootstrap(after\[rule\["primary"\]\], before\[rule\["primary"\]\])/        primary = paired_bootstrap(after[rule["primary"]], values[baseline][rule["primary"]])/' eval/table.py; grep -c 'values\[baseline\]\[rule\["primary"\]\]' eval/table.py; run; cp <임시 폴더>/table.py.bak eval/table.py; \
+echo "== M5: 반올림한 하한으로 채택을 판정함"; sed -i 's/    elif low > rule\["adopt"\]:/    elif round(low, 4) > rule["adopt"]:/' eval/table.py; grep -c 'round(low, 4)' eval/table.py; run; cp <임시 폴더>/table.py.bak eval/table.py; \
+echo "== 되돌린 뒤"; cmp eval/table.py <임시 폴더>/table.py.bak && cmp README.md <임시 폴더>/README.md.bak && echo "두 파일 되돌림"; run
+== M1: 같음을 지켜볼 지표보다 먼저 봄
+FAILED eval/test_table.py::test_verdict_follows_the_approved_rule_on_values_before_rounding[primary7-watch7-\uc9c0\ucf1c\ubcfc \uc9c0\ud45c \ub0b4\ub9bc]
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc]
+2 failed, 40 passed, 1 xfailed in 23.54s
+== M2: 채택의 경계를 닫힌 부등호로 바꿈
+1
+FAILED eval/test_table.py::test_verdict_follows_the_approved_rule_on_values_before_rounding[primary1-watch1-\ubcf4\ub958]
+1 failed, 41 passed, 1 xfailed in 23.77s
+== M3: 지켜볼 지표의 세 수를 주된 지표로 셈
+1
+FAILED eval/test_table.py::test_readme_has_the_table_that_make_eval_makes
+FAILED eval/test_table.py::test_verdict_table_judges_each_row_against_its_previous_row_with_the_rule_in_its_config
+FAILED eval/test_public_tool.py::test_counts_of_each_row_match_counts_from_public_tool_values
+FAILED eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc]
+4 failed, 38 passed, 1 xfailed in 23.13s
+== M4: 판정을 기준선과 비교해 냄
+1
+FAILED eval/test_table.py::test_readme_has_the_table_that_make_eval_makes
+FAILED eval/test_table.py::test_verdict_table_judges_each_row_against_its_previous_row_with_the_rule_in_its_config
+2 failed, 40 passed, 1 xfailed in 24.66s
+== M5: 반올림한 하한으로 채택을 판정함
+1
+FAILED eval/test_table.py::test_verdict_follows_the_approved_rule_on_values_before_rounding[primary0-watch0-\ucc44\ud0dd]
+1 failed, 41 passed, 1 xfailed in 24.50s
+== 되돌린 뒤
+두 파일 되돌림
+42 passed, 1 xfailed in 25.45s
+```
+
+M1의 스크립트는 `verdict`에서 「지켜볼 지표 내림」 갈래와 「같음」 갈래의 순서를 바꾼다. M1은 P5가, M2 · M5는 판정 함수의 손 계산 검사가, M3은 공개 평가 도구와의 대조와 P5와 판정 표의 검사가, M4는 판정 표의 검사와 README 대조가 잡았다. M4를 탐침이 잡지 못한 것은 탐침의 직전 줄이 모두 기준선이기 때문이다.
+
+**확인하지 못한 것**
+
+- 판정 규칙의 숫자(0.01, 0, 0.01)가 적절한지는 탐침으로 확인하지 못했다. 세 안 모두에서 탐침의 판정이 같다(위 「정한 것」).
+- 「(사후)」는 작성자가 설정 파일에 적는 값이다. 규칙을 측정한 뒤에 적었거나 고쳤는지를 `make eval`은 확인하지 못한다.
+- 원칙 11의 「가설」은 이 티켓의 판정 규칙 칸(주된 지표, 판정 규칙, 지켜볼 지표)에 없어서 설정 파일에 두지 않았다. 다음 줄부터 맡는 이슈는 #15다(위 「정한 것」, 아래 「검토」). `make eval`은 `[rule]`이 없는 줄에서 멈추므로 칸은 강제되지만, 측정하기 전에 승인받았는지와 가설은 강제하지 못한다.
+- 사람이 판정 표를 읽고 판정을 알아보는지는 판정하지 않았다. 탐침의 판정은 칸의 글이 기대 판정과 같은지만 본다.
+
+**반복: 다음 회차의 목표**
+
+바꾼 뒤의 출력으로도 알아볼 수 없는 변화는 P7이다. 판정은 채택(+0.2019 [+0.1499, +0.2539])인데, 직전 줄에서 nDCG@10이 0보다 컸던 질의 13개가 0이 되었다. 질의별 변화 표는 내린 질의의 수(33)만 보여 주고, 얼마나 내렸는지는 보여 주지 않는다. 다음 회차의 목표는 직전 줄에서 맞히던 질의가 0이 된 수처럼, 평균이 가리는 큰 하락을 드러내는 것이다. 다음 회차는 이 티켓에서 하지 않았고, 맡은 이슈는 없다. 사용자가 지금은 발행하지 않기로 정했다(위 「정한 것」).
+
+| 회차 | 탐침 수 | 드러낸 탐침 수 (전 → 후) | 놓친 탐침 | 바꾼 코드의 줄 수 | `make eval`의 실행 시간 (전 → 후) |
+|---|---|---|---|---|---|
+| 1 | 5 | 1 → 4 | P5 (Recall@100만 내림) | `eval/table.py` 45줄 더함, 14줄 지움 | 0.831초 → 0.812초 (각각 한 번 잰 값) |
+| 2 | 7 | 1 → 6 | P7 (평균은 채택인데 맞히던 질의가 0이 됨) | `eval/table.py` 96줄 더함, 16줄 지움 | 1.585초 → 2.523초 (각각 한 번 잰 값) |
+
+2회차의 줄 수는 아래 「검토」 끝의 `git diff --numstat` 출력의 `eval/table.py` 줄이다. 두 회차는 「드러냄」의 판정이 달라서(2회차는 판정 칸을 더 요구한다), 드러낸 탐침의 수를 회차 사이에 비교할 수 없다. 그래서 개선하는 능력 자체가 나아졌는지는 확인하지 못했다. 2회차의 실행 시간이 늘어난 것은 줄마다 부트스트랩을 두 번 더 하기 때문으로 본다(추론). 각각 한 번 잰 값이고, 잰 때의 부하는 기록하지 않았다. 그래서 이 칸으로는 실행 시간이 달라졌는지 말할 수 없고, 늘어난 이유도 확인하지 않았다.
+
+**검토**
+
+이 절을 쓴 뒤 코드 검토(`/code-review`)를 표준 축과 명세 축으로 한 번씩 돌렸다. 검토로 고친 것이다.
+
+| 지적 | 축 | 고친 것 |
+|---|---|---|
+| 「바꾸기 전 값」의 출력에서 매개변수 ID가 pytest가 낸 꼴(한글을 이스케이프한 꼴)과 다르다 | 표준 | 받은 출력의 꼴로 되돌렸다. 「바꾼 뒤」의 출력과 같은 꼴이다 |
+| 이 절과 `eval/test_table.py`의 주석이 인용하는 P4의 MRR@10 값이 절에 없다 | 표준 | 첫 스크립트 출력의 MRR@10 줄을 옮겼다 |
+| 실행 시간에 잰 때의 부하가 없다 | 표준 | 부하를 기록하지 않았다는 것과, 그래서 비교할 수 없다는 것을 적었다 |
+| 가설과 #15의 일, 다음 회차에 맡은 이슈가 없다 | 표준 | 사용자에게 물었다. #15 본문에 완료 조건 한 줄을 더했고(아래 출력), 3회차는 발행하지 않기로 정했다(「정한 것」) |
+| 계획 4.1절 25번의 근거(세 안에서 판정이 같다)를 받치는 출력이 없다 | 표준 | `options28.py`의 출력을 「정한 것」에 더했다 |
+| 세션의 진행을 적은 문장이 있다 | 표준(판단) | 승인의 범위만 남겼다 |
+| `rows()`의 `ndcg`가 질의별 값의 사전에서 지표 이름으로 뜻이 바뀌었다 | 표준(판단) | 지표 이름을 그대로 썼다 |
+| 공개 평가 도구와의 대조가 판정의 넷째 칸을 위치 번호로 읽는다 | 표준(판단) | 풀어서 `watch_counts`라는 이름을 붙였다 |
+| 판정 규칙 칸에 기각이 없고, 평균 차이를 「평균」이라고 적었다 | 명세 | 「기각 상한 < 0」을 더하고 「지켜볼 지표 평균 차이」로 고쳤다 |
+| P6의 설명이 코드의 조건과 다르고, 질의 1003을 단언하지 않는다 | 명세 | 설명을 조건에 맞추고, 바뀐 질의가 1003이며 그 상위 10건 가운데 관련 문단이 10위 하나뿐임을 단언했다 |
+| P5의 84와 P7의 기대 판정(채택)의 근거를 실제 값으로 단언하지 않는다 | 명세 | P5에서 Recall@100이 내린 질의가 84임과, P7의 Recall@100 평균 차이가 양수임을 단언했다 |
+
+#15 본문에 더한 줄이다. 아래 명령의 `<완료 조건의 …>`은 그 스크립트를 줄인 표시이고, 넣은 줄은 바로 뒤 `diff`의 출력에 있다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다.
+
+```
+$ gh issue view 15 --json body --jq .body > <임시 폴더>/15-old.md && python3 - <<'PY'
+<완료 조건의 마지막 줄 앞에 한 줄을 넣어 <임시 폴더>/15-new.md에 쓰는 스크립트>
+PY
+diff <임시 폴더>/15-old.md <임시 폴더>/15-new.md; uv run python -m checks.public_text issue <임시 폴더>/15-new.md && echo "공개 글 검사 통과"
+14a15
+> - [ ] 측정하기 전에 이 줄의 가설(실험 설정 파일의 `hypothesis` 칸)과 판정 규칙(`[rule]`의 숫자)을 검사 지점과 함께 승인받아 설정 파일에 적는다(계획 원칙 11, #28). `make eval`의 판정 표에 이 줄의 판정이 「(사후)」 없이 나온다.
+공개 글 검사 통과
+$ gh issue edit 15 --body-file <임시 폴더>/15-new.md && diff <(gh issue view 15 --json body --jq .body) <임시 폴더>/15-new.md; gh issue view 15 --json body --jq .body | grep -c "hypothesis"
+https://github.com/procloudkim/2026-search-ranking-lab/issues/15
+24d23
+<
+1
+```
+
+검토 뒤에 다시 받은 출력이다. 판정 규칙 칸의 글이 바뀌어 README의 해시가 바뀌었고, 판정 칸과 숫자 칸은 위 「검증 (수치)」와 같다. 기존 두 표 부분의 해시는 바꾸기 전과 같다. 「검사가 실패할 수 있는지」의 M1 ~ M5는 다시 돌리지 않았다. 검토 뒤에 `eval/table.py`에서 바뀐 것은 변수 이름 하나와 판정 규칙 칸의 글이고, M1 ~ M5가 망가뜨리는 줄(`verdict`의 갈래, 지켜볼 지표의 `count_changes`, 주된 지표의 `paired_bootstrap`)은 바뀌지 않았다.
+
+```
+$ make eval | tail -3
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 채택 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 | nDCG@10 +0.2400 [+0.1950, +0.2863] | Recall@100 +0.3448 [+0.2910, +0.3989] | 109 | 1 | 103 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 채택 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 | nDCG@10 +0.3561 [+0.3047, +0.4076] | Recall@100 +0.3664 [+0.3121, +0.4196] | 111 | 1 | 101 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | multilingual-e5-small 벡터 검색 (근사, HNSW) | 같음 (사후) | 같음 ±0.01 · 채택 하한 > 0 · 기각 상한 < 0 · 지켜볼 지표 평균 차이 ≥ -0.01 | nDCG@10 +0.0000 [+0.0000, +0.0001] | Recall@100 +0.0000 [+0.0000, +0.0000] | 0 | 0 | 213 |
+$ sha256sum README.md; make eval >/dev/null && sha256sum README.md; sed -n '/<!-- make eval이 이 줄부터 「결과 표 끝」/,/<!-- 결과 표 끝 -->/p' README.md | sha256sum; sed -n '/<!-- make eval이 이 줄부터 「질의별 변화 표 끝」/,/<!-- 질의별 변화 표 끝 -->/p' README.md | sha256sum; uv run pytest eval/test_probes.py eval/test_public_tool.py eval/test_table.py -q -p no:cacheprovider 2>&1 | tail -1; git diff --numstat
+876b31a93a00db8e26505fdbda0e370034ae3b8c51d6d471919157175ffe101c  README.md
+876b31a93a00db8e26505fdbda0e370034ae3b8c51d6d471919157175ffe101c  README.md
+7c0c5b6140844d417b33365c9457cc6679cb39435a06cb65350b90fc6d28a348  -
+5b11c00e5accda4d32633526dc5b252b88be31cbbe9f42f33f05d1406ce17841  -
+42 passed, 1 xfailed in 24.01s
+22	2	README.md
+5	4	docs/00-PLAN.md
+391	0	docs/log.md
+10	0	eval/experiments/nori.toml
+10	0	eval/experiments/vector.toml
+10	0	eval/experiments/vector_onnx.toml
+96	16	eval/table.py
+102	19	eval/test_probes.py
+20	15	eval/test_public_tool.py
+92	9	eval/test_table.py
+```
+
+`git diff --numstat`의 `docs/log.md` 줄은 이 「검토」를 쓰기 전의 값이다.
+
+**전체 검사와 타입 검사**
+
+이 절을 고친 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 114 items
+
+eval/test_bootstrap.py ......                                            [  5%]
+eval/test_metrics.py .........                                           [ 13%]
+eval/test_probes.py ......x....                                          [ 22%]
+eval/test_public_tool.py ......                                          [ 28%]
+eval/test_run_file.py .......                                            [ 34%]
+eval/test_table.py ..........................                            [ 57%]
+corpus/test_data_counts.py ...                                           [ 59%]
+corpus/test_subset.py .........                                          [ 67%]
+search/test_index.py ......                                              [ 72%]
+search/test_queries_readme.py ...                                        [ 75%]
+search/test_run.py ......                                                [ 80%]
+checks/test_log.py ..                                                    [ 82%]
+checks/test_public_text.py ..........                                    [ 91%]
+embed/test_speed.py ..                                                   [ 92%]
+embed/test_vectors.py ........                                           [100%]
+
+======================= 113 passed, 1 xfailed in 25.80s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```

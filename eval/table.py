@@ -12,13 +12,20 @@
 질의별 변화 표
     기준선이 아닌 줄마다, 직전 줄과 비교해 nDCG@10이 오른 질의, 내린 질의, 같은 질의의 수를 README의 별도 표에 쓴다.
     「직전 줄과의 차이」 칸과 같은 질의별 값 목록에서 센다. 차이의 절댓값이 SAME 이하이면 같은 질의다(이슈 #26).
+판정 표
+    기준선이 아닌 줄마다, 그 설정 파일의 [rule]로 직전 줄(A)과 그 줄(B)을 판정해 README의 별도 표에 쓴다(계획 원칙 11, 이슈 #28).
+    [rule]의 칸: primary(주된 지표), watch(함께 지켜볼 지표. 둘 다 METRICS의 열쇠), same(「같음」의 허용 폭),
+    adopt(채택의 문턱), watch_drop(지켜볼 지표가 내려도 되는 폭), posthoc(측정한 뒤에 적은 규칙이면 true).
+    숫자는 줄마다 그 티켓에서 승인하므로 이 파일에 기본값을 두지 않는다. 칸이 빠지거나 더 있으면 멈춘다.
+    두 지표의 차이와 95% 구간은 「직전 줄과의 차이」 칸과 같은 방법(eval/bootstrap.py)으로 내고, 판정은 verdict가 한다.
+    지켜볼 지표가 오른 · 내린 · 같은 질의의 수도 질의별 변화 표와 같은 방법(count_changes)으로 센다.
 읽는 파일
     실험 설정 파일, 검색 결과 파일, dev 정답, README.md. 모두 저장소 안의 파일이고 OpenSearch에는 묻지 않는다
     (계획 4.1절 12 · 15번).
 """
 
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from corpus.subset import REPO, read_qrels
@@ -33,25 +40,35 @@ START = "<!-- make eval이 이 줄부터 「결과 표 끝」까지 다시 쓴�
 END = "<!-- 결과 표 끝 -->"
 COUNTS_START = "<!-- make eval이 이 줄부터 「질의별 변화 표 끝」까지 다시 쓴다 -->"
 COUNTS_END = "<!-- 질의별 변화 표 끝 -->"
+VERDICTS_START = "<!-- make eval이 이 줄부터 「판정 표 끝」까지 다시 쓴다 -->"
+VERDICTS_END = "<!-- 판정 표 끝 -->"
+# 지표 코드(eval/metrics.py)의 이름 → 표에 쓰는 이름. 판정 규칙의 primary와 watch는 이 열쇠 가운데 하나다
+METRICS = {"ndcg@10": "nDCG@10", "recall@100": "Recall@100", "mrr@10": "MRR@10"}
+RULE_FIELDS = {"primary", "watch", "same", "adopt", "watch_drop", "posthoc"}
 # 질의별 차이의 절댓값이 이 값 이하이면 「같은 질의」로 센다. 지표 코드와 공개 평가 도구의 허용 오차(eval/test_public_tool.py)와 같다
 SAME = 1e-12
 
+# (판정, 주된 지표의 차이와 95% 구간, 지켜볼 지표의 차이와 95% 구간, 지켜볼 지표가 오른 질의 · 내린 질의 · 같은 질의의 수)
+Judgment = tuple[str, Difference, Difference, tuple[int, int, int]]
 # (실험 설정 파일의 저장소 안 경로, 설정, 세 지표의 평균, {"previous" · "baseline": nDCG@10 차이와 95% 구간},
-#  직전 줄과 비교해 nDCG@10이 오른 질의 · 내린 질의 · 같은 질의의 수)
-# 기준선 줄의 넷째 칸은 빈 사전이고 마지막 칸은 None이다.
-Row = tuple[str, dict[str, Any], dict[str, float], dict[str, Difference], tuple[int, int, int] | None]
+#  직전 줄과 비교해 nDCG@10이 오른 질의 · 내린 질의 · 같은 질의의 수, 판정)
+# 기준선 줄의 넷째 칸은 빈 사전이고 마지막 두 칸은 None이다.
+Row = tuple[
+    str, dict[str, Any], dict[str, float], dict[str, Difference], tuple[int, int, int] | None, Judgment | None
+]
 
 
 def rows() -> list[Row]:
     """실험 설정 파일마다 한 줄을 파일 이름의 순서로 돌려준다."""
     qrels = read_qrels(QRELS)
     measured = []  # (설정 파일의 저장소 안 경로, 설정, 세 지표의 평균)
-    ndcg = {}  # 설정 파일의 저장소 안 경로 → 질의 ID 순서로 놓은 질의별 nDCG@10. 두 줄의 같은 위치가 같은 질의다
+    # 설정 파일의 저장소 안 경로 → 지표 → 질의 ID 순서로 놓은 질의별 값. 두 줄의 같은 위치가 같은 질의다
+    values: dict[str, dict[str, list[float]]] = {}
     for file in sorted(EXPERIMENTS.glob("*.toml")):
         path = file.relative_to(REPO).as_posix()
         config = tomllib.loads(file.read_text(encoding="utf-8"))
         per_query, mean = evaluate(qrels, read_run(REPO / config["run"], qrels.keys()))
-        ndcg[path] = [per_query[query]["ndcg@10"] for query in sorted(per_query)]
+        values[path] = {metric: [per_query[query][metric] for query in sorted(per_query)] for metric in METRICS}
         measured.append((path, config, mean))
     baselines = [path for path, config, _ in measured if "previous" not in config]
     if len(baselines) != 1:
@@ -60,23 +77,63 @@ def rows() -> list[Row]:
     result: list[Row] = []
     for path, config, mean in measured:
         if path == baseline:
-            result.append((path, config, mean, {}, None))
+            result.append((path, config, mean, {}, None, None))
             continue
         previous = config["previous"]
-        if previous not in ndcg or previous == path:
+        if previous not in values or previous == path:
             raise SystemExit(f"{path}의 previous가 다른 설정 파일의 저장소 안 경로가 아니다: {previous}")
+        after, before = values[path], values[previous]
         differences = {
-            "previous": paired_bootstrap(ndcg[path], ndcg[previous]),
-            "baseline": paired_bootstrap(ndcg[path], ndcg[baseline]),
+            "previous": paired_bootstrap(after["ndcg@10"], before["ndcg@10"]),
+            "baseline": paired_bootstrap(after["ndcg@10"], values[baseline]["ndcg@10"]),
         }
-        result.append((path, config, mean, differences, count_changes(ndcg[path], ndcg[previous])))
+        rule = _rule(path, config)
+        primary = paired_bootstrap(after[rule["primary"]], before[rule["primary"]])
+        watch = paired_bootstrap(after[rule["watch"]], before[rule["watch"]])
+        judgment = (verdict(primary, watch, rule), primary, watch, count_changes(after[rule["watch"]], before[rule["watch"]]))
+        result.append((path, config, mean, differences, count_changes(after["ndcg@10"], before["ndcg@10"]), judgment))
     return result
+
+
+def _rule(path: str, config: Mapping[str, Any]) -> dict[str, Any]:
+    """설정 파일의 판정 규칙. 칸이 빠지거나 더 있거나 값이 맞지 않으면 멈춘다."""
+    rule = config.get("rule")
+    if not (
+        isinstance(rule, dict) and rule.keys() == RULE_FIELDS
+        and rule["primary"] in METRICS and rule["watch"] in METRICS
+        and all(type(rule[field]) in (int, float) and rule[field] >= 0 for field in ("same", "adopt", "watch_drop"))
+        and isinstance(rule["posthoc"], bool)
+    ):
+        raise SystemExit(
+            f"{path}의 판정 규칙 [rule]은 {sorted(RULE_FIELDS)}의 칸을 꼭 가져야 한다. primary와 watch는 {list(METRICS)} 가운데 하나, "
+            f"same · adopt · watch_drop은 0 이상의 수, posthoc은 true나 false다: {rule}"
+        )
+    return rule
 
 
 def count_changes(after: Sequence[float], before: Sequence[float]) -> tuple[int, int, int]:
     """질의별 값 두 목록(같은 질의를 같은 순서로 놓은 것)에서 오른 질의, 내린 질의, 같은 질의의 수를 센다."""
     diffs = [a - b for a, b in zip(after, before, strict=True)]
     return sum(d > SAME for d in diffs), sum(d < -SAME for d in diffs), sum(abs(d) <= SAME for d in diffs)
+
+
+def verdict(primary: Difference, watch: Difference, rule: Mapping[str, Any]) -> str:
+    """주된 지표와 지켜볼 지표의 차이(반올림하기 전의 값)를 판정 규칙으로 판정한다(이슈 #28의 검사 지점).
+
+    위에서부터 처음 맞는 것이 판정이다. 같음은 경계에 닿아도 같음이고, 나머지는 닿기만 하면 해당하지 않는다.
+    """
+    _, low, high = primary
+    if watch[0] < -rule["watch_drop"]:
+        found = "지켜볼 지표 내림"
+    elif -rule["same"] <= low and high <= rule["same"]:
+        found = "같음"
+    elif low > rule["adopt"]:
+        found = "채택"
+    elif high < -rule["adopt"]:
+        found = "기각"
+    else:
+        found = "보류"
+    return f"{found} (사후)" if rule["posthoc"] else found
 
 
 def _difference_cell(difference: Difference | None) -> str:
@@ -93,7 +150,7 @@ def build_table(measured: list[Row]) -> str:
         "| Recall@100 | MRR@10 | 비고 |",
         "|---|---|---|---|---|---|---|---|",
     ]
-    for path, config, mean, differences, _ in measured:
+    for path, config, mean, differences, *_ in measured:
         lines.append(
             f"| {config['name']} | [`{path}`]({path}) | {mean['ndcg@10']:.4f} "
             f"| {_difference_cell(differences.get('previous'))} | {_difference_cell(differences.get('baseline'))} "
@@ -105,10 +162,32 @@ def build_table(measured: list[Row]) -> str:
 def build_counts_table(measured: list[Row]) -> str:
     names = {path: config["name"] for path, config, *_ in measured}
     lines = ["| 줄 | 직전 줄 | 오른 질의 | 내린 질의 | 같은 질의 |", "|---|---|---|---|---|"]
-    for _, config, _, _, counts in measured:
+    for _, config, _, _, counts, _ in measured:
         if counts is not None:
             up, down, same = counts
             lines.append(f"| {config['name']} | {names[config['previous']]} | {up} | {down} | {same} |")
+    return "\n".join(lines) + "\n"
+
+
+def build_verdict_table(measured: list[Row]) -> str:
+    names = {path: config["name"] for path, config, *_ in measured}
+    lines = [
+        "| 줄 | 직전 줄 | 판정 | 판정 규칙 | 주된 지표의 차이 [95% 구간] | 지켜볼 지표의 차이 [95% 구간] "
+        "| 지켜볼 지표가 오른 질의 | 지켜볼 지표가 내린 질의 | 지켜볼 지표가 같은 질의 |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for _, config, _, _, _, judgment in measured:
+        if judgment is None:
+            continue
+        found, primary, watch, (up, down, same) = judgment
+        rule = config["rule"]
+        lines.append(
+            f"| {config['name']} | {names[config['previous']]} | {found} "
+            f"| 같음 ±{rule['same']:g} · 채택 하한 > {rule['adopt']:g} · 기각 상한 < {0.0 - rule['adopt']:g} "
+            f"· 지켜볼 지표 평균 차이 ≥ {0.0 - rule['watch_drop']:g} "
+            f"| {METRICS[rule['primary']]} {_difference_cell(primary)} | {METRICS[rule['watch']]} {_difference_cell(watch)} "
+            f"| {up} | {down} | {same} |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -122,15 +201,16 @@ def with_table(readme: str, table: str, start_mark: str = START, end_mark: str =
 
 
 def with_tables(readme: str, measured: list[Row]) -> str:
-    """README의 결과 표와 질의별 변화 표를 다시 쓴 글을 돌려준다."""
+    """README의 결과 표, 질의별 변화 표, 판정 표를 다시 쓴 글을 돌려준다."""
     readme = with_table(readme, build_table(measured))
-    return with_table(readme, build_counts_table(measured), COUNTS_START, COUNTS_END)
+    readme = with_table(readme, build_counts_table(measured), COUNTS_START, COUNTS_END)
+    return with_table(readme, build_verdict_table(measured), VERDICTS_START, VERDICTS_END)
 
 
 def main() -> None:
     measured = rows()
     README.write_text(with_tables(README.read_text(encoding="utf-8"), measured), encoding="utf-8")
-    print(build_table(measured), build_counts_table(measured), sep="\n", end="")
+    print(build_table(measured), build_counts_table(measured), build_verdict_table(measured), sep="\n", end="")
 
 
 if __name__ == "__main__":

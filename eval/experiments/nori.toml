@@ -3,3 +3,13 @@
 name = "BM25 + nori 형태소 분석"
 run = "artifacts/runs/nori.trec"
 previous = "eval/experiments/baseline.toml"
+
+# 판정 규칙(docs/00-PLAN.md 원칙 11). 숫자는 이슈 #28의 검사 지점에서 작성자가 승인했다.
+# 이 줄은 규칙을 정하기 전에 쟀으므로 posthoc = true이고, 판정 표의 판정에 「(사후)」가 붙는다.
+[rule]
+primary = "ndcg@10"     # 주된 지표
+watch = "recall@100"    # 함께 지켜볼 지표
+same = 0.01             # 「같음」의 허용 폭: 주된 지표의 95% 구간이 ±same 안이면 같음
+adopt = 0.0             # 채택의 문턱: 구간의 하한이 이 값보다 크면 채택, 상한이 -adopt보다 작으면 기각
+watch_drop = 0.01       # 지켜볼 지표가 내려도 되는 폭: 평균 차이가 -watch_drop보다 작으면 「지켜볼 지표 내림」
+posthoc = true          # 측정한 뒤에 적은 규칙
