@@ -19,7 +19,7 @@
 
 ### Triage labels
 
-기본 라벨 다섯 개(`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`)를 이름 그대로 쓴다. See `docs/agents/triage-labels.md`.
+기본 라벨 다섯 개(`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`)를 이름 그대로 쓰고, `ready-for-agent`는 「검사 지점」 절을 사용자가 승인한 티켓에만 붙인다. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
