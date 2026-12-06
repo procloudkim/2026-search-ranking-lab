@@ -5918,7 +5918,7 @@ Success: no issues found in 30 source files
 
 **정한 것 (사용자, 2026-12-06)**
 
-사용자가 「검사 지점」 절의 초안에 딸린 네 질문에 모두 권장안을 골랐다. 셋째 질문의 답은 초안의 나머지(탐침마다 기대 판정, 「드러냄」을 세는 규칙, 검증 네 가지)에 대한 승인이기도 하다. 아래 표의 마지막 두 줄은 검토 뒤에 정했다.
+사용자가 「검사 지점」 절의 초안에 딸린 네 질문에 모두 권장안을 골랐다. 셋째 질문의 답은 초안의 나머지(탐침마다 기대 판정, 「드러냄」을 세는 규칙, 검증 네 가지)에 대한 승인이기도 하다. 아래 표의 끝에서 셋째와 둘째 줄은 검토 뒤에, 마지막 줄은 커밋 e98e5ca 뒤에 정했다.
 
 | 물은 것 | 정한 것 |
 |---|---|
@@ -5928,6 +5928,7 @@ Success: no issues found in 30 source files
 | 다음 회차의 탐침 | 꼬리 위험(P7): 판정은 채택인데 직전 줄에서 맞히던 질의가 0이 된 변화 |
 | 가설과 측정 전 승인을 맡을 이슈 (검토 뒤) | #15의 완료 조건에 한 줄을 더한다: 측정하기 전에 이 줄의 가설(설정 파일의 `hypothesis` 칸)과 `[rule]`의 숫자를 검사 지점과 함께 승인받아 설정 파일에 적는다 |
 | 3회차 티켓 (검토 뒤) | 지금은 발행하지 않는다. 작업 기록과 P7의 strict xfail로만 남긴다 |
+| 검사 지점 밖에 묻지 않고 넣은 것 (커밋 뒤) | 네 가지 모두 유지한다: 판정 표의 글을 보는 검사, 검사 지점보다 엄격한 `[rule]` 검사(모르는 칸, 음수 폭, 참 · 거짓이 아닌 `posthoc`에도 멈춤)와 그 검사 세 경우, 잘못된 `previous`의 검사가 멈춘 이유까지 보는 것, 계획 원칙 11의 「기각」과 4.1절 25번의 문안 |
 
 판정 규칙의 순서와 경계, 탐침마다 만든 방법과 반올림 전 값과 기대 판정은 이슈 #28 본문의 「검사 지점」 절에 있다. 숫자를 제안하기 전에 이 세션이 벡터 줄과 ONNX Runtime 줄의 반올림 전 값을 보았다는 것도 그 절에 적었다. 같음 폭과 내려도 되는 폭을 0.005 · 0.01 · 0.02 가운데 무엇으로 해도 탐침의 판정은 같다(아래 출력). 그래서 탐침의 수는 규칙의 구조를 검증하고 숫자를 검증하지 않는다. 이 출력은 검토 뒤에, 구현한 `verdict`와 탐침 함수로 받았다. 스크립트는 저장소 밖에 두었고 손으로 한 번 실행했다.
 
@@ -6348,3 +6349,35 @@ embed/test_vectors.py ........                                           [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 30 source files
 ```
+
+**커밋 뒤의 확인**
+
+「바꾸기 전 값」은 그 뒤에 고친 탐침 파일보다 앞의 판으로 셌다. 그 뒤에 판정(`PROBES`)과 `RULE`은 바꾸지 않았고, 탐침이 정의대로 만들어졌는지 보는 단언과 P6의 설명만 바꾸었다. 커밋한 `eval/test_probes.py`를 바꾸기 전의 커밋(d4a9bd8)에 넣어 다시 돌렸다. 가상 환경은 저장소의 것을 썼고, 임시 작업 폴더는 지웠다. 드러낸 탐침은 일곱 개 가운데 P4 하나로 같다.
+
+```
+$ R=$(pwd) && git worktree add -q --detach <임시 폴더>/wt-before d4a9bd8 && cp eval/test_probes.py <임시 폴더>/wt-before/eval/ && (cd <임시 폴더>/wt-before && git log --oneline -1 && git status --short && grep -c "def verdict" eval/table.py; $R/.venv/bin/python -m pytest eval/test_probes.py -v -p no:cacheprovider 2>&1 | grep -E "PASS|FAIL|XFAIL|XPASS|ERROR|passed|failed|^E +[A-Za-z]+Error" | grep -v "^FAILED" | sed 's/^\(E *[A-Za-z]*Error\).*/\1/'); git worktree remove --force <임시 폴더>/wt-before; git worktree list
+d4a9bd8 결정 기록은 단계마다 한 티켓에 줄마다 완료 조건 한 줄로 두고, 작업 기록에 사용자가 정한 것을 적는 범위에 넣음
+ M eval/test_probes.py
+0
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P1 \ud3c9\uade0\uc740 \uc624\ub974\uace0 \ub0b4\ub9b0 \uc9c8\uc758\uac00 \uc788\uc74c] FAILED [  9%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P2 \uc624\ub984\uacfc \ub0b4\ub9bc\uc774 \uc0c1\uc1c4\ub428] FAILED [ 18%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P3 \uc9c8\uc758 \ud558\ub098\ub9cc \ub0b4\ub9bc] FAILED [ 27%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P4 \ub300\uc870: \ubaa8\ub4e0 \uc9c8\uc758\ub97c \ub4a4\uc9d1\uc74c] PASSED [ 36%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P5 Recall@100\ub9cc \ub0b4\ub9bc] FAILED [ 45%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P6 \uc9c8\uc758 \ud558\ub098\uac00 \uc870\uae08 \uc624\ub984] FAILED [ 54%]
+eval/test_probes.py::test_make_eval_output_reveals_the_probe[P7 \ud3c9\uade0\uc740 \ucc44\ud0dd\uc778\ub370 \ub9de\ud788\ub358 \uc9c8\uc758\uac00 0\uc774 \ub428] XFAIL [ 63%]
+eval/test_probes.py::test_probes_are_built_as_specified PASSED           [ 72%]
+eval/test_probes.py::test_cell_reads_a_column_of_the_named_row_from_the_table_that_has_the_column PASSED [ 81%]
+eval/test_probes.py::test_p5_judge_is_true_only_when_the_output_has_the_watch_verdict_and_the_true_recall_count PASSED [ 90%]
+eval/test_probes.py::test_p7_judge_is_true_only_when_the_output_has_the_true_zeroed_count PASSED [100%]
+=================================== FAILURES ===================================
+E       AssertionError
+E       AssertionError
+E       AssertionError
+E       AssertionError
+E       AssertionError
+==================== 5 failed, 5 passed, 1 xfailed in 4.57s ====================
+<저장소>  e98e5ca [main]
+```
+
+`grep -c "def verdict"`의 0은 그 커밋의 `eval/table.py`에 판정 함수가 없다는 것이다.
