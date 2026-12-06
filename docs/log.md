@@ -5769,3 +5769,94 @@ embed/test_vectors.py ........                                           [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 30 source files
 ```
+
+### 공개 화면 정리와 계획 원칙 개정 (사용자 지시, 2026-12-06)
+
+결과 줄을 새로 만들지 않고, 계획의 원칙과 완료 검사, README 첫 화면, 작업 기록 규칙, 공개 글 검사를 고쳤다. 고칠 문안은 반영하기 전에 사용자가 승인했다.
+
+**바꾼 것**
+
+- `docs/00-PLAN.md`: 원칙 3(영역마다 한 줄을 먼저), 원칙 7(줄마다 작성자가 쓰는 결정 기록, `docs/decisions/`), 원칙 11(이름을 「평가 출력 개선」으로 바꾸고 옛 이름을 한 줄 남김)을 고치고, 원칙 12(줄마다 README의 해석 문단)와 원칙 13(역할)을 더했다. 3절 표에 「상태」 칸을 더하고, 3절 아래 목록, 6절의 README와 결정 기록, 7절 검사 7을 고치고 검사 8을 더했으며, 9절 3 · 4번을 고쳤다.
+- `README.md`: 제목 아래의 세 줄 요약, 「역할」, 「진행 상황」, 질의별 변화 표 다음의 「줄마다 해석」을 더했다. 결과 표, 질의별 변화 표, 임베딩 속도, 다시 돌리는 방법, 한계는 고치지 않았다. 해석의 수치는 `make eval`이 쓴 결과 표 · 질의별 변화 표와 임베딩 속도 표의 값이다.
+- `CODING_STANDARDS.md`: 작업 기록 규칙에 「적는 범위」를 더했다.
+- `checks/public_text.py`: 낱말 범주 하나를 코드에서 빼고, 저장소 밖 파일 `~/.cache/search-ranking-lab/checks/local-words.txt`(한 줄에 정규식 하나)가 있으면 그 줄들로 범주 「저장소 밖 낱말」을 만들게 했다. 범위는 README · docs · 이슈이고 커밋 메시지는 보지 않는다. 파일이 없는 곳(CI, 새로 내려받은 곳)에서는 그 범주를 건너뛴다. 그 규칙의 문장은 `AGENTS.md`에서 뺐다. `checks/test_public_text.py`는 그 범주의 낱말을 쓰지 않고 중립 낱말로 `local_rule`을 본다.
+- `eval/test_probes.py`: 모듈 설명의 이름을 원칙 11에 맞췄다.
+
+**검사**
+
+검사를 먼저 고쳐 실패를 본 뒤 구현했다. 아직 없는 `local_rule`을 불러오지 못해 수집에서 멈춘 실패다.
+
+```
+$ uv run pytest checks/test_public_text.py -q 2>&1 | grep -E "^E +ImportError|passed|failed|error" | tail -3
+E   ImportError: cannot import name 'local_rule' from 'checks.public_text' (<저장소>/checks/public_text.py)
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.22s
+```
+
+구현한 뒤, 낱말 파일을 다른 이름으로 옮겨 CI와 같은 조건에서 검사를 실행하고, 되돌린 뒤 그 파일의 한 줄을 넣은 임시 문서를 검사했다. 맞은 낱말은 명령 안의 `sed`가 `<낱말>`로 바꾸어 출력했다.
+
+```
+$ S=<임시 폴더> && C=~/.cache/search-ranking-lab/checks && mv $C/local-words.txt $C/local-words.txt.off && uv run python -c 'from checks.public_text import RULES; print(list(RULES))' && uv run pytest checks -q 2>&1 | tail -1; mv $C/local-words.txt.off $C/local-words.txt && sed -n 7p $C/local-words.txt > $S/word-check.md && uv run python -m checks.public_text docs $S/word-check.md | sed 's/'"'"'.*'"'"'/<낱말>/'; echo "종료 코드 ${PIPESTATUS[0]}"; rm $S/word-check.md; ls $C
+['개인 경로', '저장소 경로', '호스트 이름', '주장 경계']
+12 passed in 0.33s
+word-check.md:1: 저장소 밖 낱말 <낱말>
+종료 코드 1
+local-words.txt
+```
+
+파일이 없을 때는 범주 네 개로 `checks`의 검사 12개가 통과했고, 파일이 있을 때는 그 낱말에서 종료 코드 1로 멈췄다.
+
+**README와 계획의 확인**
+
+`make eval`을 두 번 실행해도 README의 해시가 바뀌지 않았다. 옛 이름은 계획의 원칙 11에만 남았고, `explain.md`를 가리키는 곳은 계획과 README에 없다.
+
+```
+$ sha256sum README.md && make eval >/dev/null 2>&1 && sha256sum README.md && make eval >/dev/null 2>&1 && sha256sum README.md && grep -n "재귀적 자가 개선\|RSI" README.md docs/00-PLAN.md | cut -c1-80; grep -n "explain.md" docs/00-PLAN.md README.md; echo "grep 끝"
+710747e32c3e06c7fb230679478a7635cc3717433157238f208c848bd8622be7  README.md
+710747e32c3e06c7fb230679478a7635cc3717433157238f208c848bd8622be7  README.md
+710747e32c3e06c7fb230679478a7635cc3717433157238f208c848bd8622be7  README.md
+docs/00-PLAN.md:34:11. **줄마다 A/B로 판정한다.** 결과 표의 줄마�
+grep 끝
+```
+
+`cut -c1-80`이 바이트로 잘라 넷째 줄의 끝 글자가 깨졌다. 그 줄은 원칙 11이다.
+
+**확인하지 못한 것**
+
+- 지난 커밋에는 뺀 규칙의 문장과 정규식이 그대로 있다. git 기록은 고치지 않았다.
+- 이미 쓴 절(0단계의 회고 절 등)은 「적는 범위」를 적용하지 않고 그대로 두었다.
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 94 items
+
+eval/test_bootstrap.py ......                                            [  6%]
+eval/test_metrics.py .........                                           [ 15%]
+eval/test_probes.py ....x...                                             [ 24%]
+eval/test_public_tool.py ......                                          [ 30%]
+eval/test_run_file.py .......                                            [ 38%]
+eval/test_table.py .........                                             [ 47%]
+corpus/test_data_counts.py ...                                           [ 51%]
+corpus/test_subset.py .........                                          [ 60%]
+search/test_index.py ......                                              [ 67%]
+search/test_queries_readme.py ...                                        [ 70%]
+search/test_run.py ......                                                [ 76%]
+checks/test_log.py ..                                                    [ 78%]
+checks/test_public_text.py ..........                                    [ 89%]
+embed/test_speed.py ..                                                   [ 91%]
+embed/test_vectors.py ........                                           [100%]
+
+======================== 93 passed, 1 xfailed in 12.69s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```

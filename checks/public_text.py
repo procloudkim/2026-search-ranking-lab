@@ -4,7 +4,8 @@
     개인 경로     홈 폴더 아래의 절대 경로. 홈 폴더 아래는 ~/로 적는다
     저장소 경로   이 저장소의 절대 경로. 명령 출력에서는 <저장소>로 바꾼다
     호스트 이름   이 PC의 이름. OpenSearch의 로그와 일부 응답에 들어 있다
-    일자리        입사 지원 · 구직 · 포트폴리오에 관한 낱말
+    저장소 밖 낱말  ~/.cache/search-ranking-lab/checks/local-words.txt에 둔 낱말(한 줄에 정규식 하나).
+                  파일이 없는 곳(CI, 새로 내려받은 곳)에서는 이 범주를 건너뛴다
     주장 경계     「운영」 「실사용자」 「프로덕션」 「대규모」
 범위 (AGENTS.md가 규칙마다 정한 글의 종류)
     readme  README 파일         모든 규칙
@@ -21,8 +22,20 @@ import socket
 import sys
 from pathlib import Path
 
-from corpus.subset import REPO
+from corpus.subset import CACHE, REPO
 
+LOCAL_WORDS = CACHE / "checks" / "local-words.txt"
+
+
+def local_rule(path: Path) -> re.Pattern[str] | None:
+    """path의 줄마다 있는 정규식을 하나로 묶는다. 파일이 없거나 빈 줄뿐이면 None이다."""
+    if not path.exists():
+        return None
+    patterns = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return re.compile("|".join(patterns)) if patterns else None
+
+
+_LOCAL = local_rule(LOCAL_WORDS)
 _HOST = socket.gethostname()
 # 이름이 짧거나 흔하면 아무 글에나 맞으므로 그때는 Windows의 기본 이름 형식만 본다
 HOST_CHECKED = len(_HOST) >= 6 and _HOST != "localhost"
@@ -30,9 +43,8 @@ RULES = {
     "개인 경로": re.compile(r"/home/[\w.-]+|/Users/[\w.-]+|[A-Za-z]:\\Users\\"),
     "저장소 경로": re.compile(re.escape(str(REPO))),
     "호스트 이름": re.compile(r"DESKTOP-[A-Z0-9]{7}" + (f"|{re.escape(_HOST)}" if HOST_CHECKED else "")),
-    "일자리": re.compile(r"입사|구직|취업|채용|이력서|면접|포트폴리오|(?i:portfolio)"),
     "주장 경계": re.compile(r"운영|실사용자|프로덕션|대규모"),
-}
+} | ({"저장소 밖 낱말": _LOCAL} if _LOCAL else {})
 SCOPES = {
     "readme": list(RULES),
     "docs": [rule for rule in RULES if rule != "주장 경계"],
