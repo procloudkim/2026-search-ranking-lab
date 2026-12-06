@@ -29,15 +29,18 @@ def test_block_has_the_command_and_its_output_with_paths_replaced(tmp_path: Path
 def test_fence_is_longer_than_any_backtick_run_and_secret_env_values_are_masked() -> None:
     # 출력의 ``` 줄이 블록을 닫지 않게 울타리를 더 길게 하고, 이름이 비밀값을 뜻하는 환경 변수의 값은 가린다.
     # 해시처럼 긴 문자열은 비밀값이 아니므로 그대로 둔다
+    # URL의 사용자 정보(사용자:비밀번호@)도 가린다
     sha = "a" * 64
+    command = f"printf '```\\n````\\n%s\\n%s\\n' \"$LAB_TOKEN\" \"$DB_PASSWD\"; echo {sha} https://u:p4ss@example.org/x"
     done = subprocess.run(
-        [sys.executable, "-m", "checks.log_block", f"printf '```\\n````\\n%s\\n' \"$LAB_TOKEN\"; echo {sha}"],
-        cwd=REPO, capture_output=True, text=True, env={**os.environ, "LAB_TOKEN": "s3cr3t-value-123"},
+        [sys.executable, "-m", "checks.log_block", command],
+        cwd=REPO, capture_output=True, text=True,
+        env={**os.environ, "LAB_TOKEN": "s3cr3t-value-123", "DB_PASSWD": "hunter2-hunter2"},
     )
     assert done.returncode == 0
     assert done.stdout == (
         "`````\n"
-        f"$ printf '```\\n````\\n%s\\n' \"$LAB_TOKEN\"; echo {sha}\n"
-        f"```\n````\n<비밀값>\n{sha}\n"
+        f"$ printf '```\\n````\\n%s\\n%s\\n' \"$LAB_TOKEN\" \"$DB_PASSWD\"; echo {sha} https://<비밀값>@example.org/x\n"
+        f"```\n````\n<비밀값>\n<비밀값>\n{sha} https://<비밀값>@example.org/x\n"
         "`````\n"
     )
