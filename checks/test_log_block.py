@@ -1,5 +1,6 @@
 """작업 기록에 옮길 명령과 출력의 코드 블록을 만드는 도구(checks/log_block.py)의 검사."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,4 +23,21 @@ def test_block_has_the_command_and_its_output_with_paths_replaced(tmp_path: Path
         f"$ echo <저장소>/a; echo <임시 폴더>/b; echo ~/c; echo {home}x/d; echo 오류 >&2; exit 3\n"
         f"<저장소>/a\n<임시 폴더>/b\n~/c\n{home}x/d\n오류\n"
         "```\n"
+    )
+
+
+def test_fence_is_longer_than_any_backtick_run_and_secret_env_values_are_masked() -> None:
+    # 출력의 ``` 줄이 블록을 닫지 않게 울타리를 더 길게 하고, 이름이 비밀값을 뜻하는 환경 변수의 값은 가린다.
+    # 해시처럼 긴 문자열은 비밀값이 아니므로 그대로 둔다
+    sha = "a" * 64
+    done = subprocess.run(
+        [sys.executable, "-m", "checks.log_block", f"printf '```\\n````\\n%s\\n' \"$LAB_TOKEN\"; echo {sha}"],
+        cwd=REPO, capture_output=True, text=True, env={**os.environ, "LAB_TOKEN": "s3cr3t-value-123"},
+    )
+    assert done.returncode == 0
+    assert done.stdout == (
+        "`````\n"
+        f"$ printf '```\\n````\\n%s\\n' \"$LAB_TOKEN\"; echo {sha}\n"
+        f"```\n````\n<비밀값>\n{sha}\n"
+        "`````\n"
     )
