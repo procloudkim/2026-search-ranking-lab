@@ -175,7 +175,9 @@ def main(config_path: Path, limit: int | None = None) -> None:
     import torch
     from sentence_transformers import SentenceTransformer
 
-    from search.run import SUBSET_MANIFEST, TOPICS, read_topics  # search.run이 이 모듈을 불러오므로 여기서 부른다
+    # search.index와 search.run이 이 모듈을 불러오므로 여기서 부른다
+    from search.index import SUBSET_MANIFEST
+    from search.run import TOPICS, read_topics
 
     config = tomllib.loads(config_path.read_text(encoding="utf-8"))
     subset_manifest = json.loads(SUBSET_MANIFEST.read_text(encoding="utf-8"))

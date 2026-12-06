@@ -8,12 +8,16 @@
 SEGMENT_DOCS개마다 새로 고치고(색인 설정 파일이 자동 새로 고침과 백그라운드 병합을 막는다), 세그먼트의 크기를
 기대와 대조한 뒤 한 세그먼트로 병합한다. 그래프는 세그먼트마다 고정된 시드로 만들어지고, 병합은 입력 세그먼트에
 따라 정해진다(docs/log.md의 이슈 #13 절).
+색인을 만들 때 그 색인을 만든 입력 파일의 해시(index_inputs)를 색인 매핑의 _meta에 쓴다. make search가 지금 파일과
+대조해, 입력을 다시 만들고 색인을 다시 만들지 않은 경우에 멈춘다(이슈 #27). 설정 파일에는 _meta를 적지 않는다.
+설정 파일을 고치면 검색 결과의 목록 파일(artifacts/runs/*.json)에 적힌 설정 파일의 해시가 맞지 않게 된다.
 """
 
 import itertools
 import json
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Iterable
@@ -21,15 +25,26 @@ from pathlib import Path
 from typing import Any
 
 from corpus.subset import CACHE, REPO, file_sha256
-from embed.vectors import vector_file
+from embed.vectors import EMBEDDINGS, manifest_path, vector_file
 
 URL = "http://127.0.0.1:9200"
+SUBSET_MANIFEST = REPO / "artifacts" / "subset.json"
 BULK_SIZE = 5000  # 요청 하나에 넣는 문단의 수
 # 임베딩을 넣는 문서는 JSON이 문단보다 훨씬 커서(384개의 실수) 요청을 작게 나눈다. 서버의 힙은 1GB다
 VECTOR_BULK_SIZE = 500
 # 벡터 색인의 세그먼트 하나에 넣는 문서 수. 서버의 메모리 버퍼가 이 수에서 차지 않아 서버가 중간에 세그먼트를 쓰지 않는다
 # (docs/log.md의 이슈 #13 절의 실험)
 SEGMENT_DOCS = 10_000
+
+
+def index_inputs(settings_path: Path) -> dict[str, str]:
+    """색인을 만든 입력 파일의 해시({저장소 기준 경로: SHA-256}): 색인 설정 파일, 부분집합의 목록 파일, 그리고 벡터 색인이면
+    넣은 임베딩의 목록 파일. 부분집합 파일과 벡터 파일의 해시는 각 목록 파일에 적혀 있다."""
+    paths = [settings_path.resolve(), SUBSET_MANIFEST]
+    if settings_path.stem in EMBEDDINGS:
+        config = tomllib.loads(EMBEDDINGS[settings_path.stem].read_text(encoding="utf-8"))
+        paths.append(manifest_path(config))
+    return {path.relative_to(REPO).as_posix(): file_sha256(path) for path in paths}
 
 
 def bulk_body(lines: Iterable[bytes]) -> bytes:
@@ -77,14 +92,15 @@ def request(method: str, path: str, body: bytes | None = None) -> Any:
 
 
 def main(settings_path: Path) -> None:
-    manifest = json.loads((REPO / "artifacts" / "subset.json").read_text(encoding="utf-8"))
+    manifest = json.loads(SUBSET_MANIFEST.read_text(encoding="utf-8"))
     subset_path = CACHE / manifest["output"]
     if file_sha256(subset_path) != manifest["sha256"]:
         raise SystemExit("부분집합 파일의 해시가 artifacts/subset.json과 다르다. make subset을 다시 실행한다.")
 
     index = settings_path.stem
-    settings = settings_path.read_bytes()
-    fields = json.loads(settings)["mappings"]["properties"]
+    settings = json.loads(settings_path.read_bytes())
+    settings["mappings"]["_meta"] = {"inputs": index_inputs(settings_path)}
+    fields = settings["mappings"]["properties"]
     vector_fields = [name for name, field in fields.items() if field["type"] == "knn_vector"]
     vectors = vector_file(index, "passages")[1] if vector_fields else []  # 벡터를 읽는 시간은 아래에서 재는 시간에 넣지 않는다
     if vector_fields:
@@ -96,7 +112,7 @@ def main(settings_path: Path) -> None:
             raise SystemExit(f"knn.algo_param.index_thread_qty가 1이 아니다: {threads}. 다시 만들 때 같은 그래프가 되지 않는다.")
     started = time.perf_counter()
     request("DELETE", f"/{index}?ignore_unavailable=true")
-    request("PUT", f"/{index}", settings)
+    request("PUT", f"/{index}", json.dumps(settings).encode())
     with subset_path.open("rb") as lines:
         if vector_fields:
             [field] = vector_fields
@@ -125,7 +141,7 @@ def main(settings_path: Path) -> None:
     count = request("GET", f"/{index}/_count")["count"]
     if count != manifest["passages"]["subset"]:
         raise SystemExit(f"색인의 문서 수({count})가 부분집합의 문단 수와 다르다.")
-    wanted = json.loads(settings)["settings"]["index"]
+    wanted = settings["settings"]["index"]
     actual = request("GET", f"/{index}/_settings")[index]["settings"]["index"]
     for name in ("number_of_shards", "number_of_replicas"):
         if int(actual[name]) != wanted[name]:

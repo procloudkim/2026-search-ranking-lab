@@ -5,6 +5,7 @@
 검색 질의 파일의 "{{query}}" 자리에 질의문을, "{{vector}}" 자리에 질의의 임베딩을 넣는다(벡터 검색, 이슈 #13).
 질의의 임베딩은 embed/model.toml의 목록 파일이 가리키는 벡터 파일에서 읽고, 그 목록 파일을 입력으로 적는다.
 점수가 같은 문단의 순서는 검색 질의 파일의 sort가 정한다.
+검색하기 전에 색인 매핑의 _meta에 적힌 입력 해시(make index가 쓴다)를 지금 파일과 대조하고, 다르면 멈춘다(이슈 #27).
 """
 
 import json
@@ -17,10 +18,9 @@ from typing import Any
 from corpus.subset import REPO, file_sha256
 from eval.run_file import format_run
 from embed.vectors import vector_file
-from search.index import request
+from search.index import SUBSET_MANIFEST, index_inputs, request
 
 TOPICS = REPO / "data" / "miracl-ko-dev" / "topics.miracl-v1.0-ko-dev.tsv"
-SUBSET_MANIFEST = REPO / "artifacts" / "subset.json"
 PLACEHOLDER = '"{{query}}"'
 VECTOR = '"{{vector}}"'
 
@@ -40,6 +40,13 @@ def msearch_body(template: str, placeholder: str, values: Iterable[Any]) -> str:
     return "".join(
         "{}\n" + template.replace(placeholder, json.dumps(value, ensure_ascii=False)) + "\n" for value in values
     )
+
+
+def changed_inputs(meta: dict[str, Any], current: dict[str, str]) -> list[str]:
+    """색인 매핑의 _meta에 적힌 입력 해시와 지금의 입력 해시(index_inputs)가 다른 파일. 한쪽에만 있는 파일도 다르다고 본다.
+    _meta가 없는 색인(이슈 #27 전에 만든 색인)이면 모든 입력이다."""
+    recorded = meta.get("inputs", {})
+    return sorted(path for path in recorded.keys() | current.keys() if recorded.get(path) != current.get(path))
 
 
 # 설정 파일에 적지 않은 knn_vector의 method 값으로 서버가 채워 넣는 기본값(계획 4.1절 24번, docs/log.md의 이슈 #13)
@@ -63,6 +70,9 @@ def _without_server_defaults(server: dict[str, Any], expected: dict[str, Any]) -
 def _check_index(index: str, settings_path: Path) -> None:
     # 매핑에 없는 필드를 match로 검색하면 오류 없이 0건이 나왔으므로, 색인이 설정 파일대로 만들어졌는지 먼저 본다.
     mapping = request("GET", f"/{index}/_mapping")[index]["mappings"]
+    # _meta는 make index가 코드로 넣고 설정 파일에는 없으므로, 떼어 낸 뒤에 아래에서 매핑을 설정 파일과 대조한다
+    if changed := changed_inputs(mapping.pop("_meta", {}), index_inputs(settings_path)):
+        raise SystemExit(f"색인 {index}에 적힌 입력 해시가 지금 파일과 다르거나 빠졌다: {changed}. 다시 만든다: make index INDEX={index}")
     expected = json.loads(settings_path.read_text(encoding="utf-8"))["mappings"]
     if _without_server_defaults(mapping, expected) != expected:
         raise SystemExit(f"색인 {index}의 매핑이 {settings_path.name}과 다르다. make index로 다시 만든다.")

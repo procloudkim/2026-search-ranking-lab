@@ -5500,3 +5500,272 @@ $ R=repos/procloudkim/2026-search-ranking-lab && id=$(gh api $R/issues/28 --jq .
 ```
 
 `diff`가 0이 아닌 값으로 끝나서 「본문 같음」은 나오지 않았다. #20 · #21은 이슈마다 본문을 받아 첫 줄 다음에 위의 줄을 넣고, 공개 글 검사를 거쳐 올린 뒤 그 줄이 있는지 셌다(두 이슈 모두 1).
+
+### 이슈 #27: 색인이 지금의 입력으로 만들어졌는지 검색할 때 확인
+
+**정한 것 (사용자, 2026-12-06)**
+
+구현하기 전에 검사 지점의 초안을 보였고, 사용자가 권장안대로 승인했다. 승인한 검사 지점은 이슈 본문의 「검사 지점」 절에 넣었고, `docs/agents/triage-labels.md`에 따라 라벨을 `needs-triage`에서 `ready-for-agent`로 바꾸었다. 올릴 본문은 받은 본문에서 「검사 지점」 절의 한 줄을 승인한 초안(`seams-27.md`)으로 바꾸어 만들고 공개 글 검사를 거쳤다. 받은 본문은 올린 파일과 끝의 빈 줄 하나만 다르다(`diff`의 `34d33 <`, 이슈 #28 때와 같다).
+
+```
+$ S=<임시 폴더> && gh issue view 27 --json body --jq .body > $S/body-27-live.md && python3 -I - "$S" <<'EOF'
+import sys, pathlib
+s = pathlib.Path(sys.argv[1])
+body = (s / "body-27-live.md").read_text(encoding="utf-8")
+old = "## 검사 지점\n\n구현하기 직전에 사용자의 승인을 받아 이 절에 적는다.\n"
+assert body.count(old) == 1
+new = (s / "seams-27.md").read_text(encoding="utf-8")
+(s / "body-27-new.md").write_text(body.replace(old, new), encoding="utf-8")
+EOF
+uv run python -m checks.public_text issue $S/body-27-new.md && diff $S/body-27-live.md $S/body-27-new.md | head -5
+17c17,27
+< 구현하기 직전에 사용자의 승인을 받아 이 절에 적는다.
+---
+> 2026-12-06 승인. 입력 해시는 `search/index.py`의 함수 하나(`index_inputs`)가 정하고, `make index`는 그 값을 쓰고 `make search`는 같은 함수로 다시 계산해 대조한다. `_meta`는 코드가 색인을 만드는 요청에 넣고 `queries/`의 설정 파일은 고치지 않는다(설정 파일을 고치면 네 검색 결과 목록 파일의 입력 해시가 맞지 않게 된다).
+>
+$ S=<임시 폴더> && gh issue edit 27 --body-file $S/body-27-new.md --remove-label needs-triage --add-label ready-for-agent && diff <(gh issue view 27 --json body --jq .body) $S/body-27-new.md; gh issue view 27 --json labels --jq '[.labels[].name]'
+https://github.com/procloudkim/2026-search-ranking-lab/issues/27
+34d33
+< 
+["ready-for-agent"]
+```
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 해시를 정하는 곳 | `search/index.py`의 함수 하나(`index_inputs`)가 색인 설정 파일의 경로를 받아 입력 파일과 해시를 낸다. `make index`는 그 값을 쓰고, `make search`는 같은 함수로 다시 계산해 대조한다 |
+| `_meta`를 적는 곳 | 코드가 색인을 만드는 요청에 넣는다. `queries/`의 설정 파일은 고치지 않는다. 설정 파일을 고치면 네 검색 결과 목록 파일에 적힌 설정 파일의 해시가 맞지 않게 된다 |
+| 완료 조건 4번에서 바꿀 입력 | `artifacts/subset.json`의 끝에 공백 하나를 더하고 기준선을 검색한다. 네 색인이 모두 쓰는 입력이고, JSON의 값이 같아서 기존의 매핑 대조와 문서 수 대조를 통과하므로 멈춘 것이 새 대조 때문임을 보일 수 있다. 버린 대안은 임베딩의 목록 파일(`artifacts/embeddings/e5-small-torch.json`)이었다 |
+| 벡터 줄의 검색 결과가 달라지면 | 거기서 멈추고, 되돌리거나 다시 만들지 않은 채 사용자에게 알린다. 아래 「네 색인을 다시 만들고 다시 검색」에서 달라지지 않았다 |
+
+이 결과 표에 줄을 더하는 이슈가 아니므로 A/B 판정 규칙(계획 원칙 11)은 정하지 않았다.
+
+구현하기 전에, 이 서버(OpenSearch 3.10.1, 판은 아래 「검토 뒤의 출력」에서 받았다)가 매핑의 `_meta`를 저장하고 `GET _mapping`에서 그대로 돌려주는지 임시 색인 하나로 확인했다(색인 이름 `meta-check`, 확인한 뒤 지웠다).
+
+```
+$ cd <임시 폴더> 2>/dev/null || mkdir -p <임시 폴더>; U=http://127.0.0.1:9200; curl -fs -XPUT $U/meta-check -H 'Content-Type: application/json' -d '{"settings":{"index":{"number_of_shards":1,"number_of_replicas":0}},"mappings":{"_meta":{"inputs":{"a.json":"abc"}},"dynamic":"strict","properties":{"docid":{"type":"keyword"}}}}'; echo; curl -fs $U/meta-check/_mapping; echo; curl -fs -XDELETE $U/meta-check; echo; curl -fs $U/baseline/_mapping
+{"acknowledged":true,"shards_acknowledged":true,"index":"meta-check"}
+{"meta-check":{"mappings":{"dynamic":"strict","_meta":{"inputs":{"a.json":"abc"}},"properties":{"docid":{"type":"keyword"}}}}}
+{"acknowledged":true}
+{"baseline":{"mappings":{"dynamic":"strict","properties":{"contents":{"type":"text","analyzer":"standard"},"docid":{"type":"keyword"},"text":{"type":"text","copy_to":["contents"],"analyzer":"standard"},"title":{"type":"text","copy_to":["contents"],"analyzer":"standard"}}}}}
+```
+
+**구현**
+
+- `search/index.py`: `index_inputs`는 색인 설정 파일, 부분집합의 목록 파일(`artifacts/subset.json`), 그리고 색인 이름이 `embed/vectors.py`의 `EMBEDDINGS`에 있으면 그 임베딩 설정이 가리키는 목록 파일의 해시를 낸다. 부분집합 파일과 벡터 파일은 저장소 밖에 있어서 직접 해시하지 않고, 그 해시를 적은 목록 파일을 해시한다. `make index`는 색인을 만들기 전에 부분집합 파일을 목록 파일과 대조하고, 벡터 파일은 `vector_file`이 임베딩의 목록 파일과 대조한다. 두 대조는 이 이슈 전부터 있었다. `main`은 설정 파일을 읽어 `mappings._meta`에 `{"inputs": index_inputs(...)}`를 넣은 본문으로 색인을 만든다. `make index`가 상대 경로를 넘기므로 `index_inputs`는 경로를 절대 경로로 바꾼 뒤 저장소 기준 경로를 낸다.
+- `search/run.py`: `changed_inputs`는 `_meta`의 해시와 지금의 해시가 다른 파일을 낸다. 한쪽에만 있는 파일도 다르다고 보므로, `_meta`가 없는 색인에서는 모든 입력이 나온다. `_check_index`는 매핑에서 `_meta`를 떼어 낸 뒤 이 대조를 먼저 하고, 남은 매핑을 전처럼 설정 파일과 대조한다.
+- `docs/00-PLAN.md` 6절의 `search/` 설명에 이 대조를 한 문장으로 더했다.
+
+**검사**
+
+승인한 검사 지점마다 실패를 먼저 보고 구현했다. 두 검사 모두 아직 없는 함수를 불러오지 못해 수집에서 멈춘 실패다.
+
+```
+$ uv run pytest search/test_index.py -q 2>&1 | tail -4
+=========================== short test summary info ============================
+ERROR search/test_index.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.26s
+$ uv run pytest search/test_index.py -q 2>&1 | grep -E "Error" | head -3
+ImportError while importing test module '<저장소>/search/test_index.py'.
+E   ImportError: cannot import name 'index_inputs' from 'search.index' (<저장소>/search/index.py)
+$ uv run pytest search/test_run.py -q 2>&1 | grep -E "^E +ImportError|passed|failed|error" | tail -3
+E   ImportError: cannot import name 'changed_inputs' from 'search.run' (<저장소>/search/run.py)
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.28s
+```
+
+- `search/test_index.py`: 네 설정 파일마다 `index_inputs`가 내는 파일이 기준선과 nori는 설정 파일과 `artifacts/subset.json` 두 개이고, `vector`는 `artifacts/embeddings/e5-small-torch.json`, `vector_onnx`는 `artifacts/embeddings/e5-small-onnx.json`이 더해진 세 개인지, 해시가 지금 파일의 것인지 본다.
+- `search/test_run.py`: `changed_inputs`가 같으면 빈 목록, 해시 하나가 다르면 그 파일, `_meta`가 없으면 모든 입력, 한쪽에만 있는 파일은 그 파일을 내는지 본다.
+- 두 검사는 서버가 `_meta`를 저장하는지, 멈출 때의 말, 매핑 대조에서 `_meta`를 빼는지는 보지 못한다. 이 세 가지는 아래 세 실행에서 보인다.
+
+**`_meta`가 없는 색인**
+
+구현한 뒤에, 이 이슈 전에 만든 네 색인(`_meta`가 없다)에 `make search`를 실행했다. 네 색인 모두 검색하기 전에 멈췄다. 처음 실행했을 때의 말은 「색인 baseline을 만든 입력이 지금 파일과 다르다」였는데, `_meta`가 없는 색인에는 맞지 않는 말이어서 「적힌 입력 해시가 지금 파일과 다르거나 빠졌다」로 고치고 다시 실행했다. 첫 명령은 고치기 전의 말을, 둘째 명령은 고친 뒤의 말을 낸다. 첫 명령에서 실행하기 전의 검색 결과 파일과 목록 파일의 해시를 임시 폴더에 받아 두었다.
+
+```
+$ sha256sum artifacts/runs/* | tee <임시 폴더>/runs-before.txt && for i in baseline nori vector vector_onnx; do make search INDEX=$i 2>&1 | tail -2; done
+47bd06edbeec61be3803dc1b11906ab95d63f2f4fae3d8b42faf9c5dadc8c26f  artifacts/runs/baseline.json
+de30cdd5252f9e2770a3d1defe0703b8a65e6b423fa2e6aa5eb5640fe368d4a5  artifacts/runs/baseline.trec
+9fec7c9e415c862d0d39e756e6351206a9ef45ea798bc11ccc5de89340b343a8  artifacts/runs/nori.json
+f93237ad620765bb509dcc986308f51a6f9024851fa885ea015d81006c12c64e  artifacts/runs/nori.trec
+2ae95456d63c14d9813889adb11c1f7e08065c6050d2db9c02c6b83f339d0c43  artifacts/runs/vector.json
+609e6104a712a03bc8f024be90d492f0cb27efa1e69aa30c5ce752aa55311c03  artifacts/runs/vector.trec
+fb5b13310af7d7d7deba0c546cdbf83b460227b0eca95d5ccba8f46c315c5ef7  artifacts/runs/vector_onnx.json
+21157e2c1e1fceee0d97a4851a93916bf9adf361f1e9f3bbdc8edf62751cdc13  artifacts/runs/vector_onnx.trec
+색인 baseline을 만든 입력이 지금 파일과 다르다: ['artifacts/subset.json', 'queries/opensearch/index/baseline.json']. make index INDEX=baseline로 다시 만든다.
+make: *** [Makefile:92: search] Error 1
+색인 nori을 만든 입력이 지금 파일과 다르다: ['artifacts/subset.json', 'queries/opensearch/index/nori.json']. make index INDEX=nori로 다시 만든다.
+make: *** [Makefile:92: search] Error 1
+색인 vector을 만든 입력이 지금 파일과 다르다: ['artifacts/embeddings/e5-small-torch.json', 'artifacts/subset.json', 'queries/opensearch/index/vector.json']. make index INDEX=vector로 다시 만든다.
+make: *** [Makefile:92: search] Error 1
+색인 vector_onnx을 만든 입력이 지금 파일과 다르다: ['artifacts/embeddings/e5-small-onnx.json', 'artifacts/subset.json', 'queries/opensearch/index/vector_onnx.json']. make index INDEX=vector_onnx로 다시 만든다.
+make: *** [Makefile:92: search] Error 1
+$ for i in baseline nori vector vector_onnx; do make search INDEX=$i 2>&1 | tail -2; done; git status --short
+색인 baseline에 적힌 입력 해시가 지금 파일과 다르거나 빠졌다: ['artifacts/subset.json', 'queries/opensearch/index/baseline.json']. 다시 만든다: make index INDEX=baseline
+make: *** [Makefile:92: search] Error 1
+색인 nori에 적힌 입력 해시가 지금 파일과 다르거나 빠졌다: ['artifacts/subset.json', 'queries/opensearch/index/nori.json']. 다시 만든다: make index INDEX=nori
+make: *** [Makefile:92: search] Error 1
+색인 vector에 적힌 입력 해시가 지금 파일과 다르거나 빠졌다: ['artifacts/embeddings/e5-small-torch.json', 'artifacts/subset.json', 'queries/opensearch/index/vector.json']. 다시 만든다: make index INDEX=vector
+make: *** [Makefile:92: search] Error 1
+색인 vector_onnx에 적힌 입력 해시가 지금 파일과 다르거나 빠졌다: ['artifacts/embeddings/e5-small-onnx.json', 'artifacts/subset.json', 'queries/opensearch/index/vector_onnx.json']. 다시 만든다: make index INDEX=vector_onnx
+make: *** [Makefile:92: search] Error 1
+ M search/index.py
+ M search/run.py
+ M search/test_index.py
+ M search/test_run.py
+```
+
+**네 색인을 다시 만들고 다시 검색**
+
+네 색인을 하나씩 다시 만들고, 만들 때마다 매핑의 `_meta`를 받은 뒤 검색했다. 끝에 검색 결과 파일과 목록 파일의 해시를 실행하기 전의 것과 비교했다.
+
+```
+$ for i in baseline nori vector vector_onnx; do echo "== $i, 시작할 때 1분 부하 평균 $(cut -d' ' -f1 /proc/loadavg)"; make index INDEX=$i 2>&1 | grep -v '^uv run'; curl -fs "http://127.0.0.1:9200/$i/_mapping?filter_path=*.mappings._meta"; echo; make search INDEX=$i 2>&1 | grep -v '^uv run'; done; sha256sum artifacts/runs/* | diff <임시 폴더>/runs-before.txt - && echo "검색 결과 파일과 목록 파일의 해시가 전과 같다"; git status --short
+== baseline, 시작할 때 1분 부하 평균 3.31
+색인 baseline: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 6.9초
+{"baseline":{"mappings":{"_meta":{"inputs":{"queries/opensearch/index/baseline.json":"c236d19c84d34a8fe55a35a205650a4f8062a447745e03cabbe8c2671f569661","artifacts/subset.json":"e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7"}}}}}
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 0.4초
+== nori, 시작할 때 1분 부하 평균 3.20
+색인 nori: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 31.0초
+{"nori":{"mappings":{"_meta":{"inputs":{"artifacts/subset.json":"e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7","queries/opensearch/index/nori.json":"54503ddfe0e10826830a6e9ec59b1a965afbedcb8b721aec393f6f5897138cef"}}}}}
+검색 결과 nori: 질의 213개, 결과가 100건보다 적은 질의 1개 (결과가 없는 질의 []), 검색 0.2초
+== vector, 시작할 때 1분 부하 평균 2.91
+색인 vector: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 84.9초
+{"vector":{"mappings":{"_meta":{"inputs":{"artifacts/embeddings/e5-small-torch.json":"699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc","artifacts/subset.json":"e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7","queries/opensearch/index/vector.json":"2f900025453e877fee9586ba73d056587f9b0d7cd4ad1e2fa498513e8aceaa45"}}}}}
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+== vector_onnx, 시작할 때 1분 부하 평균 2.78
+색인 vector_onnx: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 80.5초
+{"vector_onnx":{"mappings":{"_meta":{"inputs":{"queries/opensearch/index/vector_onnx.json":"2f900025453e877fee9586ba73d056587f9b0d7cd4ad1e2fa498513e8aceaa45","artifacts/subset.json":"e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7","artifacts/embeddings/e5-small-onnx.json":"d3de718bf3cf1f97ca91cc9bffbe5c3673eebc9cd0a90dadde84a3dbaf259890"}}}}}
+검색 결과 vector_onnx: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+검색 결과 파일과 목록 파일의 해시가 전과 같다
+ M search/index.py
+ M search/run.py
+ M search/test_index.py
+ M search/test_run.py
+```
+
+- 네 색인의 `_meta`에 완료 조건 1번의 파일과 해시가 있다. 기준선과 nori는 두 개, 두 벡터 색인은 세 개다. `_meta`가 있는 매핑으로 검색이 통과했으므로 매핑 대조에서 `_meta`를 뺀다고 본다(출력과 코드를 읽고 한 추론이다).
+- 검색 결과 파일 네 개와 목록 파일 네 개의 해시가 실행하기 전과 같았고, `git status --short`에 `artifacts/`의 파일이 없다. 검사 지점은 「`git status --short`가 비어 있다」였지만, 이때 코드를 아직 커밋하지 않아 `search/`의 네 파일이 나온다. 그래서 `artifacts/`의 파일이 없는지만 보았다. 아래 「입력 하나를 바꾸고 검색」에서도 같은 까닭으로 `git status --short artifacts`를 실행했다.
+- 검사 지점은 벡터 줄의 `.trec`가 달라지면 거기서 멈춘다고 했지만, 위 명령은 해시를 네 색인을 모두 다시 만든 뒤에 한 번만 비교했다. 달라진 파일이 없었으므로 결과에는 영향이 없다.
+- 시작할 때의 1분 부하 평균은 2.78 ~ 3.31이었다. 「이슈 #13 (다시 연 뒤)」 절은 고친 절차로 벡터 색인을 세 번 다시 만든 실행을 「세 번을 돌리기 전과 뒤에 잰 1분 부하 평균은 2 미만이었다. 부하가 높을 때 같은지는 확인하지 못했다」고 적었다. 이번에는 2.91(`vector`)과 2.78(`vector_onnx`)에서 한 번씩 만들어 검색 결과가 같았다. 무엇이 그 부하를 냈는지는 확인하지 못했다.
+- 색인 시간은 이 이슈에서 비교하지 않는다. 출력에 함께 나와서 옮겼다. 벡터 색인의 시간 84.9초와 80.5초는 「이슈 #13 (다시 연 뒤)」 절이 「색인 시간(약 70초)은 한 번씩 잰 값이고」라고 적은 값보다 길지만, 부하가 다른 때에 한 번 잰 값이다.
+
+**입력 하나를 바꾸고 검색**
+
+`artifacts/subset.json`을 임시 폴더에 복사해 두고, 끝에 공백 하나를 더한 뒤 색인을 다시 만들지 않은 채 기준선을 검색했다. 그다음 복사해 둔 파일로 되돌리고 다시 검색했다.
+
+```
+$ cp -p artifacts/subset.json <임시 폴더>/subset.json.orig && printf ' ' >> artifacts/subset.json && python3 -I -c 'import json,sys; a,b=(json.load(open(p)) for p in sys.argv[1:]); print("JSON 값이 같다:", a == b)' <임시 폴더>/subset.json.orig artifacts/subset.json && sha256sum artifacts/subset.json && make search 2>&1 | grep -v '^uv run'; cp -p <임시 폴더>/subset.json.orig artifacts/subset.json && sha256sum artifacts/subset.json && git status --short artifacts && make search 2>&1 | grep -v '^uv run' && sha256sum artifacts/runs/* | diff <임시 폴더>/runs-before.txt - && echo "검색 결과 파일과 목록 파일의 해시가 전과 같다"
+JSON 값이 같다: True
+c21cb94dec8f2c1a8b9d304b158579821988f24944148c2b77f287411906b843  artifacts/subset.json
+색인 baseline에 적힌 입력 해시가 지금 파일과 다르거나 빠졌다: ['artifacts/subset.json']. 다시 만든다: make index INDEX=baseline
+make: *** [Makefile:92: search] Error 1
+e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7  artifacts/subset.json
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 0.1초
+검색 결과 파일과 목록 파일의 해시가 전과 같다
+```
+
+- JSON의 값이 같으므로 문서 수 대조(`passages.subset`)는 통과하고, 설정 파일을 고치지 않았으므로 매핑 대조도 통과한다. 그래서 검색이 멈춘 것은 새 대조 때문이다(코드를 읽고 한 추론이다. 고치기 전의 코드로 같은 변경을 검색해 보지는 않았다).
+- 되돌린 뒤 `artifacts/subset.json`의 해시는 원래 값(`e849a364…`)이고, `git status --short artifacts`는 아무것도 내지 않았다. 다시 검색한 뒤에도 검색 결과 파일과 목록 파일의 해시가 전과 같았다.
+
+**확인하지 못한 것과 미룬 일**
+
+- `_meta`에는 색인을 만든 입력 파일의 해시가 있을 뿐이고, 색인에 든 문서 자체의 해시는 없다. 색인을 만든 뒤에 서버에서 문서를 고친 경우는 이 대조로 잡지 못하고, 문서 수 대조만 남는다. 색인 자체의 해시를 낼 방법은 확인하지 못했다.
+- 검색할 때 부분집합 파일(`~/.cache/search-ranking-lab/subset/passages.jsonl`)을 다시 해시하지는 않는다. 색인을 만들 때 그 파일이 목록 파일과 같았는지는 `make index`가 보고, 검색할 때는 목록 파일의 해시만 대조한다.
+- 이 이슈 뒤에 `make index`를 실행하지 않은 다른 PC의 색인은 `_meta`가 없어서 `make search`가 멈춘다. `make index`를 한 번 다시 실행하면 된다. `make rebuild`는 기준선 색인만 `make search` 전에 `make index`로 다시 만들므로(아래 `Makefile`의 줄), 기준선에서는 이 대조로 멈추지 않는다고 본다(추론이다. `make rebuild`는 이 이슈에서 실행하지 않았다). nori와 벡터의 색인과 검색은 아직 `make rebuild`에 없다(이슈 #17).
+
+```
+rebuild: opensearch-start
+	time $(MAKE) --no-print-directory subset
+	time $(MAKE) --no-print-directory index INDEX=baseline
+	time $(MAKE) --no-print-directory search INDEX=baseline
+```
+
+**검토**
+
+`/code-review`로 두 축(표준, 명세)을 따로 검토했다. 표준 축의 첫 검토는 「위반」 3건과 「판단」 5건을 보고했다. 명세 축은 일부만 한 것 2건과 요청하지 않은 동작 2건(계획 6절의 한 문장, 임시 색인 `meta-check`)을 보고했고, 둘 다 문제가 없다고 했다. 틀린 구현은 없다고 했다.
+
+- 표준 축의 위반:
+  - 이슈 본문을 고치고 라벨을 바꾼 데 명령과 출력이 없었다. 「정한 것」에 두 명령과 출력을 옮겼다.
+  - 이슈 #13의 부하와 색인 시간을 값 없이 적었고, 첫 이슈 #13 절의 색인 시간과는 맞지 않는 범위였다. 「이슈 #13 (다시 연 뒤)」 절의 문장을 따옴표로 옮겨 그 절로 좁혔다.
+  - 근거 없이 단정한 문장 둘: 「이 세션은 실행하는 동안 다른 작업을 하지 않았다」는 지웠고, `make rebuild`에 관한 문장은 `Makefile`의 줄을 옮기고 기준선으로 좁혀 추론으로 표시했다.
+- 표준 축의 판단:
+  - 매핑 대조에서 `_meta`를 뺀다는 문장을 추론으로 표시했다.
+  - 「`git status --short`가 비어 있다」를 `artifacts/`로 좁힌 것을 밝혔다(명세 축의 첫째 지적과 같다).
+  - 서버의 판(3.10.1)을 적었다.
+  - 같은 값의 경로(`artifacts/subset.json`)가 `search/index.py`에 두 번, `search/run.py`에 상수로 있었다. 상수 `SUBSET_MANIFEST`를 `search/index.py`로 옮기고 `search/run.py`와 `embed/vectors.py`가 그것을 불러오게 했다. `embed/speed.py`의 같은 상수는 이 이슈의 변경 밖이어서 두었다. 색인 이름으로 임베딩 목록 파일의 경로를 내는 모양이 `vector_file`과 겹친다는 지적은 반영하지 않았다. `vector_file`은 같은 설정에서 차원(`dims`)도 읽으므로, 경로만 내는 함수를 두어도 설정을 읽는 줄은 남는다.
+  - 왜를 적은 주석 두 곳: `_check_index`에서 `_meta`를 떼어 내는 까닭과, 설정 파일에 `_meta`를 적지 않는 까닭을 적었다.
+- 명세 축의 둘째 지적(검색 결과를 벡터 줄마다가 아니라 끝에 한 번 비교한 것)은 「네 색인을 다시 만들고 다시 검색」에 밝혔다.
+
+재검토는 하지 않았다. 작업 기록의 근거를 크게 고친 것이 아니라, 있던 문장에 출력과 원문을 옮기고 범위를 좁혔다(계획 9절 4번).
+
+**검토 뒤의 출력**
+
+검토를 반영해 코드를 바꾼 것은 상수의 위치, 주석 두 곳, `embed/vectors.py`의 import 줄이다. 네 색인을 다시 검색해 검색 결과가 같은지 보았다. 이 검색은 고친 코드의 `index_inputs`가 낸 해시를 검토 전의 코드가 색인에 쓴 `_meta`와 대조해 통과했으므로, `make index`는 다시 실행하지 않았다. 서버의 판도 받았다.
+
+```
+$ uv run mypy eval corpus search checks embed && for i in baseline nori vector vector_onnx; do make search INDEX=$i 2>&1 | grep -v '^uv run'; done; sha256sum artifacts/runs/* | diff <임시 폴더>/runs-before.txt - && echo "검색 결과 파일과 목록 파일의 해시가 전과 같다"; curl -fs 'http://127.0.0.1:9200/?filter_path=version.number'; echo; git status --short
+Success: no issues found in 30 source files
+검색 결과 baseline: 질의 213개, 결과가 100건보다 적은 질의 23개 (결과가 없는 질의 ['1202']), 검색 0.1초
+검색 결과 nori: 질의 213개, 결과가 100건보다 적은 질의 1개 (결과가 없는 질의 []), 검색 0.1초
+검색 결과 vector: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+검색 결과 vector_onnx: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+검색 결과 파일과 목록 파일의 해시가 전과 같다
+{
+  "version" : {
+    "number" : "3.10.1"
+  }
+}
+
+ M docs/00-PLAN.md
+ M docs/log.md
+ M embed/vectors.py
+ M search/index.py
+ M search/run.py
+ M search/test_index.py
+ M search/test_run.py
+```
+
+`make embed`는 다시 실행하지 않았다(부분집합 전체를 다시 임베딩한다). 대신 `embed/vectors.py`의 `main`이 함수 안에서 부르는 두 import 줄만 실행했다.
+
+```
+$ uv run python -c 'from search.index import SUBSET_MANIFEST
+from search.run import TOPICS, read_topics
+print(SUBSET_MANIFEST.name, TOPICS.name, len(read_topics(TOPICS)))'
+subset.json topics.miracl-v1.0-ko-dev.tsv 213
+```
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다. OpenSearch는 떠 있었다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 94 items
+
+eval/test_bootstrap.py ......                                            [  6%]
+eval/test_metrics.py .........                                           [ 15%]
+eval/test_probes.py ....x...                                             [ 24%]
+eval/test_public_tool.py ......                                          [ 30%]
+eval/test_run_file.py .......                                            [ 38%]
+eval/test_table.py .........                                             [ 47%]
+corpus/test_data_counts.py ...                                           [ 51%]
+corpus/test_subset.py .........                                          [ 60%]
+search/test_index.py ......                                              [ 67%]
+search/test_queries_readme.py ...                                        [ 70%]
+search/test_run.py ......                                                [ 76%]
+checks/test_log.py ..                                                    [ 78%]
+checks/test_public_text.py ..........                                    [ 89%]
+embed/test_speed.py ..                                                   [ 91%]
+embed/test_vectors.py ........                                           [100%]
+
+======================== 93 passed, 1 xfailed in 14.53s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```

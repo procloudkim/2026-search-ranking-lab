@@ -4,9 +4,9 @@ import json
 import tomllib
 from typing import Any
 
-from corpus.subset import REPO
+from corpus.subset import REPO, file_sha256
 from embed.vectors import CONFIG
-from search.index import bulk_body, segment_sizes
+from search.index import bulk_body, index_inputs, segment_sizes
 
 
 def test_bulk_body_pairs_each_passage_line_with_an_action_line() -> None:
@@ -72,3 +72,19 @@ def test_onnx_vector_index_and_search_files_are_the_same_as_the_torch_ones() -> 
     # 이슈 #14: ONNX Runtime 줄은 PyTorch 벡터 줄과 임베딩만 다르다(원칙 2). 어느 임베딩을 넣는지는 embed/vectors.py의 EMBEDDINGS가 정한다
     for kind in ("index", "search"):
         assert _read_query_json(kind, "vector_onnx") == _read_query_json(kind, "vector"), kind
+
+
+def test_index_inputs_are_the_settings_file_the_subset_and_the_embedding_of_a_vector_index() -> None:
+    # 이슈 #27: make index가 색인 매핑의 _meta에 쓰고 make search가 대조하는 입력. 벡터 색인은 넣은 임베딩의 목록 파일도 입력이다
+    shared = {"artifacts/subset.json"}
+    expected = {
+        "baseline": shared,
+        "nori": shared,
+        "vector": shared | {"artifacts/embeddings/e5-small-torch.json"},
+        "vector_onnx": shared | {"artifacts/embeddings/e5-small-onnx.json"},
+    }
+    for name, others in expected.items():
+        settings = f"queries/opensearch/index/{name}.json"
+        inputs = index_inputs(REPO / settings)
+        assert set(inputs) == {settings} | others, name
+        assert inputs == {path: file_sha256(REPO / path) for path in inputs}, name
