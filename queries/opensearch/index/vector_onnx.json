@@ -1,0 +1,23 @@
+{
+  "settings": {
+    "index": {
+      "knn": true,
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "-1",
+      "merge": { "policy": { "segments_per_tier": 100, "max_merge_at_once": 100 } },
+      "translog": { "flush_threshold_size": "10gb" }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "docid": { "type": "keyword" },
+      "vector": {
+        "type": "knn_vector",
+        "dimension": 384,
+        "method": { "name": "hnsw", "engine": "lucene" }
+      }
+    }
+  }
+}

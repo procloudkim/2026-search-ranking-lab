@@ -1,0 +1,41 @@
+{
+  "model": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "backend": "onnx",
+  "onnx_file": "onnx/model.onnx",
+  "dims": 384,
+  "versions": {
+    "sentence-transformers": "5.7.0",
+    "torch": "2.15.0+cpu",
+    "onnxruntime": "1.32.0",
+    "optimum-onnx": "0.1.0"
+  },
+  "limit": null,
+  "outputs": {
+    "passages": {
+      "path": "embeddings/e5-small-onnx/passages.f32",
+      "sha256": "28cbe3a0b5946bb85aa961fb073598db4a8bf706e6f17a0b6ea184d95427883c",
+      "count": 112601,
+      "norm": {
+        "min": 0.9999998211860657,
+        "max": 1.0000001192092896
+      },
+      "truncated": 731
+    },
+    "queries": {
+      "path": "embeddings/e5-small-onnx/queries.f32",
+      "sha256": "ff685e027e2706ffe6f174e3343a60308fd5115949c917b10c1848c9d9c234b0",
+      "count": 213,
+      "norm": {
+        "min": 0.9999998807907104,
+        "max": 1.0000001192092896
+      },
+      "truncated": 0
+    }
+  },
+  "inputs": {
+    "embed/model_onnx.toml": "2c89eaedfc767ed33a2ea3c6f6f077da96427571e9e051e61ca0858ee98e0b93",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7",
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8"
+  }
+}

@@ -1,0 +1,14 @@
+# embed/model.toml과 같은 모델과 조건을 ONNX Runtime으로 실행한다(이슈 #14). 다른 것은 backend, output, onnx_file이다.
+# onnx_file은 모델 저장소(아래 리비전)에 있는, 양자화하지 않은 ONNX 파일이다. 이슈 #9에서 속도를 잰 파일과 같다.
+
+name = "intfloat/multilingual-e5-small"
+revision = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+passage_prefix = "passage: "
+query_prefix = "query: "
+dims = 384
+max_tokens = 512     # 모델의 최대 토큰 수. 넘는 입력은 잘린다
+backend = "onnx"     # ONNX Runtime의 CPU 실행. 스레드 수는 intra_op_num_threads로 준다
+onnx_file = "onnx/model.onnx"
+batch_size = 32      # embed/model.toml과 같다
+threads = 12         # embed/model.toml과 같다
+output = "e5-small-onnx"  # 벡터는 ~/.cache/search-ranking-lab/embeddings/<output>/, 목록 파일은 artifacts/embeddings/<output>.json

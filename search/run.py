@@ -85,7 +85,7 @@ def main(search_path: Path) -> None:
     topics = read_topics(TOPICS)
     inputs = [TOPICS, settings_path, search_path.resolve(), SUBSET_MANIFEST]
     if template.count(VECTOR) == 1 and PLACEHOLDER not in template:
-        embedding_manifest, vectors = vector_file("queries")
+        embedding_manifest, vectors = vector_file(name, "queries")
         values: list[Any] = vectors
         if len(vectors) != len(topics):  # 질의 벡터는 질의 파일의 줄 순서다
             raise SystemExit(f"질의 벡터 {len(vectors)}개와 질의 {len(topics)}개의 수가 다르다.")

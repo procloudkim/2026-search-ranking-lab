@@ -66,3 +66,9 @@ def test_segment_sizes_split_the_documents_into_fixed_chunks() -> None:
     assert segment_sizes(112_601, 10_000) == [10_000] * 11 + [2_601]
     assert segment_sizes(20_000, 10_000) == [10_000, 10_000]  # 나누어떨어지면 끝에 0이 없다
     assert segment_sizes(9_999, 10_000) == [9_999]
+
+
+def test_onnx_vector_index_and_search_files_are_the_same_as_the_torch_ones() -> None:
+    # 이슈 #14: ONNX Runtime 줄은 PyTorch 벡터 줄과 임베딩만 다르다(원칙 2). 어느 임베딩을 넣는지는 embed/vectors.py의 EMBEDDINGS가 정한다
+    for kind in ("index", "search"):
+        assert _read_query_json(kind, "vector_onnx") == _read_query_json(kind, "vector"), kind

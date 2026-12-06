@@ -1,0 +1,5 @@
+# 결과 표의 한 줄(docs/00-PLAN.md 원칙 2). 벡터 줄과 같은 모델 · 입력 · 색인 · 검색 질의에서, 임베딩을 ONNX Runtime으로 만들었다(이슈 #14).
+# 검색 결과 파일을 만든 설정(색인 설정, 검색 질의, 부분집합, 임베딩의 목록 파일)은 그 목록 파일 artifacts/runs/vector_onnx.json에 해시와 함께 있다.
+name = "multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime)"
+run = "artifacts/runs/vector_onnx.trec"
+previous = "eval/experiments/vector.toml"

@@ -86,7 +86,7 @@ def main(settings_path: Path) -> None:
     settings = settings_path.read_bytes()
     fields = json.loads(settings)["mappings"]["properties"]
     vector_fields = [name for name, field in fields.items() if field["type"] == "knn_vector"]
-    vectors = vector_file("passages")[1] if vector_fields else []  # 벡터를 읽는 시간은 아래에서 재는 시간에 넣지 않는다
+    vectors = vector_file(index, "passages")[1] if vector_fields else []  # 벡터를 읽는 시간은 아래에서 재는 시간에 넣지 않는다
     if vector_fields:
         # 그래프 병합이 한 스레드여야 병합한 그래프가 입력 세그먼트로만 정해진다(docs/log.md의 이슈 #13 절)
         # persistent · transient로 바꾼 값과 기본값이 모두 나온다. 하나라도 1이 아니면 멈춘다

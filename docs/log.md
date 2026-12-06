@@ -4651,3 +4651,764 @@ embed/test_vectors.py ....                                               [100%]
 uv run mypy eval corpus search checks embed
 Success: no issues found in 30 source files
 ```
+
+## 2026-12-06
+
+### 이슈 #14: 임베딩 모델의 ONNX 전후
+
+**정한 것 (사용자, 2026-12-06)**
+
+구현하기 전에 검사 지점과 측정 방법의 초안을 보였고, 사용자가 권장안대로 승인했다. 승인한 검사 지점은 이슈 본문의 「검사 지점」 절에 넣었다.
+
+| 정할 것 | 고른 것 |
+|---|---|
+| 무엇을 세 번 잴지 | 부분집합 전체를 방식마다 세 번 임베딩한다. PyTorch와 ONNX Runtime을 번갈아 실행하고, 실행마다 질의 지연 시간도 잰다. 세 번이 같은 벡터 해시를 내는지도 본다. 버린 대안은 「부분집합 전체는 한 번, 이슈 #9의 표본 1,000문단과 질의 지연 시간은 세 번」이었다 |
+| 버리는 기준 (측정 전에 고정) | 실행마다 시작하기 전에 1분 부하 평균이 1 미만이 될 때까지 기다린다. 시간을 잰 구간마다 다른 프로세스가 쓴 CPU(`/proc/stat`의 일한 시간 - 이 프로세스의 CPU 시간)를 구간의 길이로 나눈 값이 1코어 이상이면 그 측정을 버리고 다시 잰다. 측정하는 동안 OpenSearch는 내리고 다른 작업을 하지 않는다. 승인을 받을 때 보인 근거는, OpenSearch가 떠 있고 쉬는 상태에서 10초 동안 잰 전체 CPU 사용이 0.457코어였다는 것이다(아래 출력) |
+| 설정 파일 | ONNX Runtime의 설정은 새 파일 `embed/model_onnx.toml`에 두고 `embed/model.toml`은 고치지 않는다. `embed/model.toml`을 고치면 PyTorch 임베딩의 목록 파일이 적은 입력 해시가 맞지 않게 되고, 그 목록 파일을 입력으로 적은 벡터 줄의 목록 파일도 맞지 않게 된다 |
+| 색인과 임베딩 | 색인 이름이 임베딩 설정을 고른다(`embed/vectors.py`의 `EMBEDDINGS`: `vector` → PyTorch, `vector_onnx` → ONNX Runtime). 색인 설정과 검색 질의는 `vector`의 파일과 같다 |
+| 결과 표의 줄 | `eval/experiments/vector_onnx.toml`. 직전 줄은 벡터 줄(`vector.toml`)이다. 표는 설정 파일 이름의 순서로 놓이는데, 밑줄(`_`)은 `.`보다 뒤에 정렬되어 이 줄이 벡터 줄 아래에 온다(`-`는 앞에 정렬된다) |
+| 두 방식의 비교 | 벡터의 코사인 유사도와 상위 10건이 달라진 질의의 수는 저장소 밖의 스크립트로 계산하고, 스크립트와 출력을 이 절에 둔다 |
+
+```
+$ curl -fs -o /dev/null http://127.0.0.1:9200 && echo "OpenSearch 떠 있음" || echo "OpenSearch 내려감"; python3 -I -c '
+import os, time
+def busy():
+    f = open("/proc/stat").readline().split()
+    u, n, s, i, w, q, sq, st = map(int, f[1:9])
+    return (u + n + s + q + sq + st) / 100
+b0, t0 = busy(), time.monotonic(); time.sleep(10); b1, t1 = busy(), time.monotonic()
+print("쉬는 동안 CPU 사용(코어 평균): %.3f" % ((b1 - b0) / (t1 - t0)), "부하 평균", os.getloadavg())
+'
+OpenSearch 떠 있음
+쉬는 동안 CPU 사용(코어 평균): 0.457 부하 평균 (0.6337890625, 0.75341796875, 0.84033203125)
+```
+
+**구현**
+
+- `embed/model_onnx.toml`: `embed/model.toml`과 같고, `backend = "onnx"`, `onnx_file = "onnx/model.onnx"`, `output = "e5-small-onnx"`만 다르다. ONNX 파일은 이슈 #9에서 속도를 잰, 모델 저장소의 양자화하지 않은 파일이다.
+- `embed/vectors.py`: 설정 파일을 인자로 받는다(`make embed EMBED=embed/model_onnx.toml`). ONNX Runtime이면 이슈 #9의 `embed/speed.py`와 같은 인자(`provider` CPU, `intra_op_num_threads` 12, `file_name`)로 모델을 불러오고, 목록 파일에 ONNX 파일 이름과 onnxruntime · optimum-onnx의 판을 더 적는다. PyTorch의 목록 파일은 전과 같은 열쇠만 적는다. 실행마다 시작할 때의 1분 부하 평균, 문단 전체와 질의 전체를 임베딩한 시간, 질의를 하나씩(배치 1) 임베딩한 지연 시간의 p50 · p95, 그리고 시간을 잰 구간마다 다른 프로세스가 쓴 CPU를 출력한다. 시간은 목록 파일에 넣지 않는다(이슈 #13에서 목록 파일의 해시가 실행마다 바뀌지 않게 뺐다). `vector_file`은 색인 이름을 받아 `EMBEDDINGS`에서 설정 파일을 고른다. 이 함수를 부르는 `search/index.py`와 `search/run.py`는 색인 이름을 넘긴다.
+- `queries/opensearch/index/vector_onnx.json`, `queries/opensearch/search/vector_onnx.json`: `vector`의 두 파일을 복사했다. `queries/README.md`에 두 줄을 더했다.
+- `Makefile`: `EMBED` 변수(기본 `embed/model.toml`). 계획 6절의 산출물 설명과 README를 고쳤다.
+
+**검사**
+
+승인한 검사 지점마다 실패를 먼저 보고 구현했다. 아래는 구현하기 전에 본 실패의 출력이다(명령은 `uv run pytest <파일> -q`이고 출력의 끝만 옮겼다).
+
+```
+# 측정 보조 함수(percentiles, busy_seconds, other_cores)를 불러오지 못해 수집에서 멈춘다
+$ uv run pytest embed/test_vectors.py -q 2>&1 | tail -3
+ERROR embed/test_vectors.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.26s
+# 두 설정 파일: ONNX_CONFIG를 불러오지 못한다
+$ uv run pytest embed/test_vectors.py -q 2>&1 | tail -3
+ERROR embed/test_vectors.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.36s
+# 색인 이름 → 임베딩
+$ uv run pytest embed/test_vectors.py -q 2>&1 | grep -E "Error|passed|failed" | tail -4
+E           AttributeError: <module 'embed.vectors' from '<저장소>/embed/vectors.py'> has no attribute 'EMBEDDINGS'
+embed/test_vectors.py:76: AttributeError
+1 failed, 6 passed in 0.26s
+# 질의문 파일: 파일이 없다. 파일을 복사한 뒤에는 검사 6이 queries/README.md에 두 줄이 없다고 실패했다
+$ uv run pytest search/test_index.py -q 2>&1 | grep -E "Error|passed|failed" | tail -2
+/usr/lib/python3.12/pathlib.py:1015: FileNotFoundError
+1 failed, 4 passed in 0.28s
+$ uv run pytest search -q 2>&1 | grep -E "^FAILED|Error:|passed|failed" | tail -3
+E       AssertionError: assert ({'opensearch...json'}, set()) == (set(), set())
+FAILED search/test_queries_readme.py::test_queries_readme_matches_actual_files
+1 failed, 11 passed in 0.50s
+# 두 목록 파일: ONNX 임베딩과 vector_onnx 검색을 실행하기 전이다
+$ uv run pytest embed search -q 2>&1 | grep -E "^FAILED|passed|failed" | tail -4
+FAILED embed/test_vectors.py::test_embedding_manifest_names_the_model_of_the_plan[onnx]
+FAILED search/test_run.py::test_manifest_matches_run_file_and_inputs[vector_onnx]
+2 failed, 21 passed in 0.68s
+```
+
+- `embed/test_vectors.py`: p50 · p95를 손으로 계산한 두 예(1 ~ 21 → 11, 20. 10과 20 → 15, 19.5)와, `/proc/stat` 첫 줄을 손으로 만든 줄의 일한 시간(1.71초)과 다른 프로세스의 CPU(1코어)를 대조한다. 두 설정 파일이 `backend`, `output`, `onnx_file`만 다른지 본다. 임베딩 목록 파일의 검사를 두 설정 파일로 넓혔다. `vector_file` 검사는 임시 폴더에 두 색인의 목록 파일과 벡터를 두고 색인마다 자기 벡터를 읽는지 본다.
+- `search/test_index.py`: `vector_onnx`의 색인 설정과 검색 질의가 `vector`의 것과 같다. `search/test_run.py`: `vector_onnx`를 더하고, 두 벡터 줄의 목록 파일이 각각 PyTorch와 ONNX Runtime의 임베딩 목록 파일을 입력으로 적는지 본다.
+- 고치지 않은 검사(검사 5, README와 결과 표의 대조, 질의별 변화의 세 수, 검사 3)는 모든 검색 결과 파일이나 모든 실험 설정 파일을 읽으므로 새 줄에도 적용된다. 아래 「전체 검사와 타입 검사」에서 이 검사들이 새 줄과 함께 통과했다. `eval/test_public_tool.py`의 검사 수는 이슈 #13 절의 마지막 출력에서 5개(`.....`)였고, 아래 「전체 검사와 타입 검사」의 출력에서 6개다.
+- ONNX Runtime이 스레드 12개를 실제로 쓰는지는 검사하지 못한다. 아래 「CPU 시간의 셈」에서 같은 질의 하나를 20초 동안 되풀이해 임베딩한 한 번의 실험에서, ONNX Runtime으로 임베딩하는 프로세스는 평균 11.99코어를 썼다. 같은 절의 두 번째 실험에서는 ONNX Runtime의 문단 구간이 12.62코어, 질의 213개 구간이 14.29코어로 12를 넘었다. 스레드 12는 모델을 실행하는 스레드의 설정이고, 토큰화(tokenizers)의 스레드는 두 방식 모두 라이브러리의 기본값이다. 12를 넘은 몫이 무엇인지는 확인하지 못했다.
+
+**시험 실행과 다른 프로세스의 CPU**
+
+앞의 1,000문단으로 두 방식을 시험 실행했다. 시험 실행 전에 #13의 PyTorch 벡터 파일을 `~/.cache/search-ranking-lab/embeddings/e5-small-torch-issue13/`에 복사했다(해시가 #13의 목록 파일과 같다). 다시 임베딩하면 벡터 파일을 덮어쓰기 때문이다.
+
+```
+$ cd ~/.cache/search-ranking-lab/embeddings && mkdir -p e5-small-torch-issue13 && cp -p e5-small-torch/*.f32 e5-small-torch-issue13/ && sha256sum e5-small-torch-issue13/*.f32
+59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b  e5-small-torch-issue13/passages.f32
+d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d  e5-small-torch-issue13/queries.f32
+$ for c in embed/model_onnx.toml embed/model.toml; do uv run --group embed python -m embed.vectors $c 1000 2>&1 | grep -v -i warn | grep -v ' / '; done
+intfloat/multilingual-e5-small (onnx): 문단 1,000개, 질의 213개, 배치 32, 스레드 12, 시작할 때 1분 부하 평균 1.38
+Token indices sequence length is longer than the specified maximum sequence length for this model (605 > 512). Running this sequence through the model will result in indexing errors
+  passages.f32: 1,000개에 9.6초, 다른 프로세스의 CPU 평균 0.64코어
+  queries.f32: 213개에 0.4초, 다른 프로세스의 CPU 평균 0.38코어
+  질의 지연 시간(질의 213개를 하나씩): p50 4.4ms, p95 6.5ms, 다른 프로세스의 CPU 평균 0.33코어
+passages: 1,000개, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 16개
+queries: 213개, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 0개
+intfloat/multilingual-e5-small (torch): 문단 1,000개, 질의 213개, 배치 32, 스레드 12, 시작할 때 1분 부하 평균 3.51
+Token indices sequence length is longer than the specified maximum sequence length for this model (605 > 512). Running this sequence through the model will result in indexing errors
+  passages.f32: 1,000개에 15.8초, 다른 프로세스의 CPU 평균 1.10코어
+  queries.f32: 213개에 0.5초, 다른 프로세스의 CPU 평균 1.45코어
+  질의 지연 시간(질의 213개를 하나씩): p50 12.6ms, p95 16.4ms, 다른 프로세스의 CPU 평균 2.02코어
+passages: 1,000개, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 16개
+queries: 213개, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 0개
+```
+
+PyTorch에서만 다른 프로세스의 CPU가 1코어를 넘었다. 한 번 더 시험 실행해도 1.45 ~ 2.10코어였다(아래 출력). 이 실행을 백그라운드로 띄우고 14초 뒤에, 프로세스마다 CPU 시간을 재는 스크립트(`who_uses_cpu.py`)를 6초 동안 돌렸다. 그 6초 동안 시험 실행의 프로세스(`python3`)는 0.58코어만 썼으므로, 그 구간은 임베딩(12코어) 전이어서 임베딩 구간과 겹치지 않았다고 본다(추론). 그래서 이 출력으로는 임베딩 구간의 다른 프로세스를 가리지 못했다. 이때 전체 일한 시간(1.82코어)과 보이는 프로세스의 합(0.99코어)의 차이가 무엇인지도 확인하지 못했다.
+
+```
+$ cat <임시 폴더>/who_uses_cpu.py
+"""두 시점 사이에 프로세스(스레드 포함)마다 쓴 CPU 시간을 /proc/<pid>/stat에서 재어 많이 쓴 순서로 출력한다."""
+import os, sys, time
+HZ = os.sysconf("SC_CLK_TCK")
+def sample():
+    out = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit(): continue
+        try: s = open(f"/proc/{pid}/stat").read()
+        except OSError: continue
+        name = s[s.index("(") + 1:s.rindex(")")]; f = s[s.rindex(")") + 2:].split()
+        out[pid] = (name, (int(f[11]) + int(f[12])) / HZ)  # utime, stime
+    return out
+def busy():
+    u, n, s, i, w, q, sq, st = map(int, open("/proc/stat").readline().split()[1:9]); return (u + n + s + q + sq + st) / HZ
+a, b0, t0 = sample(), busy(), time.monotonic(); time.sleep(float(sys.argv[1])); b, b1, t1 = sample(), busy(), time.monotonic()
+wall = t1 - t0
+used = sorted(((b[p][1] - a[p][1], b[p][0], p) for p in b if p in a), reverse=True)
+print(f"전체 일한 시간 {(b1 - b0) / wall:.2f}코어, 프로세스 합 {sum(u for u, *_ in used) / wall:.2f}코어")
+for u, name, pid in used[:6]: print(f"  {u / wall:6.2f}코어  {pid} {name}")
+$ (uv run --group embed python -m embed.vectors embed/model.toml 1000 > <임시 폴더>/torch-trial2.log 2>&1 &) ; sleep 14; python3 -I <임시 폴더>/who_uses_cpu.py 6
+전체 일한 시간 1.82코어, 프로세스 합 0.99코어
+    0.58코어  174698 python3
+    0.19코어  175185 node-MainThread
+    0.11코어  1165 claude
+    0.04코어  867 claude
+    0.02코어  4740 chrome
+    0.01코어  85799 chrome
+$ grep -v -i warn <임시 폴더>/torch-trial2.log | grep -v ' / ' | grep -v "Token indices"
+intfloat/multilingual-e5-small (torch): 문단 1,000개, 질의 213개, 배치 32, 스레드 12, 시작할 때 1분 부하 평균 4.09
+  passages.f32: 1,000개에 15.8초, 다른 프로세스의 CPU 평균 1.48코어
+  queries.f32: 213개에 0.5초, 다른 프로세스의 CPU 평균 1.45코어
+  질의 지연 시간(질의 213개를 하나씩): p50 12.3ms, p95 15.9ms, 다른 프로세스의 CPU 평균 2.10코어
+passages: 1,000개, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 16개
+queries: 213개, 벡터 길이 1.000000 ~ 1.000000, 512토큰에서 잘린 입력 0개
+```
+
+**CPU 시간의 셈**
+
+PyTorch로 실행할 때 이 프로세스의 CPU 시간이 덜 세어져서 다른 프로세스의 몫이 커 보이는지 확인했다. 같은 구간에서 CPU 시간을 다섯 가지로 쟀다: `/proc/stat`의 전체 일한 시간, `os.times()`(코드가 쓰는 값), `/proc/self/stat`, 스레드마다 실제로 실행된 시간(`/proc/self/task/*/schedstat`), 이 프로세스 말고 보이는 프로세스의 합(`/proc/<pid>/stat`). 스크립트는 저장소 밖에 두었고 손으로 실행했다.
+
+```
+$ cat <임시 폴더>/accounting.py
+"""한 구간에서 CPU 시간을 다섯 가지로 재어, '다른 프로세스의 CPU'가 실제 다른 프로세스인지 계산 방식의 차이인지 가린다.
+인자: idle | torch | onnx. idle은 아무것도 하지 않고, 나머지는 같은 질의 하나를 SECONDS초 동안 되풀이해 임베딩한다."""
+import os, sys, time, tomllib
+from pathlib import Path
+SECONDS = 20
+HZ = os.sysconf("SC_CLK_TCK")
+me = str(os.getpid())
+
+def total():
+    u, n, s, i, w, q, sq, st = map(int, open("/proc/stat").readline().split()[1:9]); return (u + n + s + q + sq + st) / HZ
+def stat_cpu(pid):
+    s = open(f"/proc/{pid}/stat").read(); f = s[s.rindex(")") + 2:].split(); return (int(f[11]) + int(f[12])) / HZ
+def others():
+    out = {}
+    for pid in os.listdir("/proc"):
+        if pid.isdigit() and pid != me:
+            try: out[pid] = stat_cpu(pid)
+            except (OSError, ValueError): pass
+    return out
+def schedstat():  # 스레드마다 실제로 실행된 시간(나노초)의 합
+    return sum(int(open(f"/proc/self/task/{t}/schedstat").read().split()[0]) for t in os.listdir("/proc/self/task")) / 1e9
+def snap():
+    t = os.times(); return time.perf_counter(), total(), t.user + t.system, stat_cpu("self"), schedstat(), others()
+
+kind = sys.argv[1]
+work = lambda: time.sleep(0.05)
+if kind != "idle":
+    os.environ["HF_HOME"] = str(Path.home() / ".cache/search-ranking-lab/huggingface")
+    import torch
+    from sentence_transformers import SentenceTransformer
+    config = tomllib.loads(Path("embed/model_onnx.toml" if kind == "onnx" else "embed/model.toml").read_text())
+    torch.set_num_threads(12)
+    kwargs = {}
+    if kind == "onnx":
+        import onnxruntime
+        o = onnxruntime.SessionOptions(); o.intra_op_num_threads = 12
+        kwargs = {"provider": "CPUExecutionProvider", "session_options": o, "file_name": config["onnx_file"]}
+    enc = SentenceTransformer(config["name"], revision=config["revision"], backend=config["backend"], model_kwargs=kwargs)
+    enc.encode(["query: 예열"])
+    work = lambda: enc.encode(["query: 룩셈부르크의 수도는 어디인가?"])
+a = snap()
+while time.perf_counter() - a[0] < SECONDS:
+    work()
+b = snap()
+wall = b[0] - a[0]
+visible = sum(b[5][p] - a[5][p] for p in b[5] if p in a[5])
+print(f"{kind}: 구간 {wall:.1f}초 / 코어 평균으로")
+print(f"  /proc/stat 전체 일한 시간      {(b[1] - a[1]) / wall:6.2f}")
+print(f"  이 프로세스 os.times()          {(b[2] - a[2]) / wall:6.2f}")
+print(f"  이 프로세스 /proc/self/stat     {(b[3] - a[3]) / wall:6.2f}")
+print(f"  이 프로세스 schedstat(정확)     {(b[4] - a[4]) / wall:6.2f}")
+print(f"  보이는 다른 프로세스의 합       {visible / wall:6.2f}")
+print(f"  전체 - os.times() (지금 코드)   {((b[1] - a[1]) - (b[2] - a[2])) / wall:6.2f}")
+$ for k in idle torch onnx idle; do uv run --group embed python <임시 폴더>/accounting.py $k 2>&1 | grep -v -i warn; done
+idle: 구간 20.0초 / 코어 평균으로
+  /proc/stat 전체 일한 시간        0.14
+  이 프로세스 os.times()            0.00
+  이 프로세스 /proc/self/stat       0.00
+  이 프로세스 schedstat(정확)       0.00
+  보이는 다른 프로세스의 합         0.12
+  전체 - os.times() (지금 코드)     0.14
+torch: 구간 20.0초 / 코어 평균으로
+  /proc/stat 전체 일한 시간       12.40
+  이 프로세스 os.times()           12.00
+  이 프로세스 /proc/self/stat      12.00
+  이 프로세스 schedstat(정확)      12.00
+  보이는 다른 프로세스의 합         0.17
+  전체 - os.times() (지금 코드)     0.40
+onnx: 구간 20.0초 / 코어 평균으로
+  /proc/stat 전체 일한 시간       12.39
+  이 프로세스 os.times()           11.99
+  이 프로세스 /proc/self/stat      11.99
+  이 프로세스 schedstat(정확)      11.99
+  보이는 다른 프로세스의 합         0.19
+  전체 - os.times() (지금 코드)     0.40
+idle: 구간 20.0초 / 코어 평균으로
+  /proc/stat 전체 일한 시간        0.15
+  이 프로세스 os.times()            0.00
+  이 프로세스 /proc/self/stat       0.00
+  이 프로세스 schedstat(정확)       0.00
+  보이는 다른 프로세스의 합         0.15
+  전체 - os.times() (지금 코드)     0.15
+```
+
+같은 질의 하나를 20초 동안 되풀이해 임베딩했을 때, 이 프로세스의 CPU 시간은 세 가지 셈(`os.times()`, `/proc/self/stat`, `schedstat`)이 같았고, 다른 프로세스의 몫(전체 - `os.times()`)은 두 방식 모두 0.40코어였다. 시험 실행과 같은 순서(토큰 수 세기 → 문단 1,000개 → 질의 213개 → 질의 하나씩)로도 재었다. `accounting2.py`는 `accounting.py`의 측정 함수를 읽어 쓰고, 구간마다 위의 값을 한 줄로 출력한다.
+
+```
+$ cat <임시 폴더>/accounting2.py
+"""시험 실행(make embed의 앞 1,000문단)과 같은 순서로 임베딩하면서, 구간마다 CPU 시간을 다섯 가지로 잰다. 인자: torch | onnx."""
+import json, os, sys, time, tomllib
+from pathlib import Path
+sys.path.insert(0, ".")
+exec(open(sys.argv[2]).read().split("kind = sys.argv[1]")[0])  # accounting.py의 측정 함수들
+from embed.vectors import passage_input, query_input
+from search.run import TOPICS, read_topics
+kind = sys.argv[1]
+os.environ["HF_HOME"] = str(Path.home() / ".cache/search-ranking-lab/huggingface")
+import torch
+from sentence_transformers import SentenceTransformer
+config = tomllib.loads(Path("embed/model_onnx.toml" if kind == "onnx" else "embed/model.toml").read_text())
+torch.set_num_threads(12)
+kwargs = {}
+if kind == "onnx":
+    import onnxruntime
+    o = onnxruntime.SessionOptions(); o.intra_op_num_threads = 12
+    kwargs = {"provider": "CPUExecutionProvider", "session_options": o, "file_name": config["onnx_file"]}
+enc = SentenceTransformer(config["name"], revision=config["revision"], backend=config["backend"], model_kwargs=kwargs)
+enc.max_seq_length = 512
+with open(Path.home() / ".cache/search-ranking-lab/subset/passages.jsonl", encoding="utf-8") as lines:
+    passages = [passage_input(json.loads(l), "passage: ") for _, l in zip(range(1000), lines)]
+queries = [query_input(t, "query: ") for t in read_topics(TOPICS).values()]
+def report(name, a, b):
+    wall = b[0] - a[0]; vis = sum(b[5][p] - a[5][p] for p in b[5] if p in a[5])
+    print(f"{kind} {name} {wall:5.1f}초: 전체 {(b[1]-a[1])/wall:5.2f}, os.times {(b[2]-a[2])/wall:5.2f}, "
+          f"schedstat {(b[4]-a[4])/wall:5.2f}, 보이는 다른 프로세스 {vis/wall:4.2f}, 전체-os.times {((b[1]-a[1])-(b[2]-a[2]))/wall:4.2f}", flush=True)
+a = snap(); [len(i) for i in enc.tokenizer(passages)["input_ids"]]; b = snap(); report("토큰 수 세기", a, b)
+a = snap(); enc.encode(passages, batch_size=32); b = snap(); report("문단 1,000개", a, b)
+a = snap(); enc.encode(queries, batch_size=32); b = snap(); report("질의 213개", a, b)
+enc.encode(queries[:1])
+a = snap()
+for q in queries: enc.encode([q])
+b = snap(); report("질의 하나씩", a, b)
+time.sleep(5)
+a = snap(); time.sleep(10); b = snap(); report("끝난 뒤 쉬는 10초", a, b)
+$ for k in torch onnx; do uv run --group embed python <임시 폴더>/accounting2.py $k <임시 폴더>/accounting.py 2>&1 | grep -v -i warn | grep -v "Token indices"; done
+torch 토큰 수 세기   0.0초: 전체  8.55, os.times  9.77, schedstat  9.68, 보이는 다른 프로세스 0.00, 전체-os.times -1.22
+torch 문단 1,000개  15.6초: 전체 12.35, os.times 11.91, schedstat 11.92, 보이는 다른 프로세스 0.21, 전체-os.times 0.43
+torch 질의 213개   0.5초: 전체 12.77, os.times 12.01, schedstat 12.10, 보이는 다른 프로세스 0.17, 전체-os.times 0.76
+torch 질의 하나씩   2.4초: 전체 12.50, os.times 12.00, schedstat 11.98, 보이는 다른 프로세스 0.19, 전체-os.times 0.50
+torch 끝난 뒤 쉬는 10초  10.0초: 전체  0.15, os.times  0.00, schedstat  0.00, 보이는 다른 프로세스 0.13, 전체-os.times 0.15
+onnx 토큰 수 세기   0.0초: 전체  8.48, os.times  9.19, schedstat  9.22, 보이는 다른 프로세스 0.24, 전체-os.times -0.71
+onnx 문단 1,000개   9.7초: 전체 13.05, os.times 12.62, schedstat 12.63, 보이는 다른 프로세스 0.20, 전체-os.times 0.43
+onnx 질의 213개   0.4초: 전체 14.69, os.times 14.29, schedstat 14.29, 보이는 다른 프로세스 0.17, 전체-os.times 0.40
+onnx 질의 하나씩   0.9초: 전체 12.41, os.times 12.02, schedstat 11.97, 보이는 다른 프로세스 0.16, 전체-os.times 0.39
+onnx 끝난 뒤 쉬는 10초  10.0초: 전체  0.18, os.times  0.00, schedstat  0.00, 보이는 다른 프로세스 0.15, 전체-os.times 0.18
+$ uptime && uv run --group embed python -m embed.vectors embed/model.toml 1000 2>&1 | grep -E '초,|지연|부하'
+ 09:59:02 up 10:40,  0 user,  load average: 3.10, 2.62, 1.72
+intfloat/multilingual-e5-small (torch): 문단 1,000개, 질의 213개, 배치 32, 스레드 12, 시작할 때 1분 부하 평균 2.22
+  passages.f32: 1,000개에 15.7초, 다른 프로세스의 CPU 평균 0.41코어
+  queries.f32: 213개에 0.5초, 다른 프로세스의 CPU 평균 0.53코어
+  질의 지연 시간(질의 213개를 하나씩): p50 11.0ms, p95 13.8ms, 다른 프로세스의 CPU 평균 0.52코어
+```
+
+- 이 재현에서 PyTorch의 다른 프로세스 몫은 0.43 ~ 0.76코어로 ONNX Runtime(0.39 ~ 0.43코어)과 비슷했고, 마지막 줄의 실제 명령으로 다시 시험 실행해도 0.41 ~ 0.53코어였다. 그래서 앞의 두 시험 실행에서 본 1.10 ~ 2.10코어는 PyTorch 때문에 셈이 달라진 것이 아니라, 그때 다른 무언가가 CPU를 쓴 것으로 본다(추론). 무엇이었는지는 확인하지 못했다.
+- 다른 프로세스가 2코어 넘게 썼던 두 시험 실행에서 PyTorch의 질의 지연 시간 p50은 12.3 ~ 12.6ms였고, 다른 프로세스가 0.52코어를 쓴 마지막 시험 실행에서는 11.0ms였다. 한 번씩 잰 값의 비교다. 마지막 시험 실행을 시작할 때의 1분 부하 평균은 2.22로, 측정에서 정한 기준(1 미만)보다 높았다.
+- 쉬는 동안에도 다른 프로세스의 몫(0.14 ~ 0.18코어)이 있다. 임베딩하는 동안에는 「전체 - os.times()」가 보이는 다른 프로세스의 합보다 크다. 두 실험의 임베딩 구간 여덟 개 가운데 여섯은 0.21 ~ 0.23코어 크고, 두 번째 실험의 PyTorch 질의 213개 구간은 0.59코어, 질의 하나씩 구간은 0.31코어 크다(구간마다 한 번 잰 값). 그 차이가 무엇인지는 확인하지 못했다. 토큰 수를 세는 구간은 0.0초로 짧아서 음수가 나왔다. `/proc/stat`과 `os.times()`가 1/100초 단위(아래 `getconf` 출력)로 세므로, 짧은 구간에서는 그 단위의 오차가 구간 길이에 비해 커진 것으로 본다(추론).
+
+```
+$ getconf CLK_TCK
+100
+```
+
+**측정**
+
+OpenSearch를 내리고, 아래 스크립트로 PyTorch와 ONNX Runtime을 번갈아 세 번씩 부분집합 전체를 임베딩했다. 실행마다의 출력과 목록 파일은 `~/.cache/search-ranking-lab/issue14-speed/`에 있다. 다시 잴 회차를 인자로 받는 부분은 1 ~ 3회차를 실행한 뒤에 더했다.
+
+```
+$ make opensearch-stop
+내렸다
+$ cat ~/.cache/search-ranking-lab/issue14-speed/measure.sh
+#!/bin/bash
+# 이슈 #14: PyTorch와 ONNX Runtime을 번갈아 세 번씩 부분집합 전체를 임베딩한다. 실행마다 1분 부하 평균이 1 미만이 될 때까지 기다린다.
+# 저장소 폴더에서 실행한다. 버린 구간을 다시 잴 때는 회차 번호를 인자로 준다(예: measure.sh 4). 실행마다의 출력과 목록 파일은 이 스크립트의 폴더에 둔다.
+OUT=$(dirname "$0")
+for i in ${*:-1 2 3}; do  # 회차 번호를 인자로 줄 수 있다. 없으면 1 2 3
+  for b in torch onnx; do
+    cfg=embed/model.toml; [ $b = onnx ] && cfg=embed/model_onnx.toml
+    until awk '{exit !($1 < 1)}' /proc/loadavg; do sleep 10; done
+    echo "== $i회차 $b: 시작 $(date +%T), 부하 평균 $(cut -d' ' -f1-3 /proc/loadavg)"
+    make embed EMBED=$cfg > "$OUT/$i-$b.log" 2>&1
+    echo "   종료 코드 $?, 끝 $(date +%T), 부하 평균 $(cut -d' ' -f1-3 /proc/loadavg)"
+    grep -E '초,|지연' "$OUT/$i-$b.log" | sed 's/^/   /'
+    (cd ~/.cache/search-ranking-lab && sha256sum embeddings/e5-small-$b/*.f32 | sed 's/^/   /')
+    cp artifacts/embeddings/e5-small-$b.json "$OUT/$i-$b.json"
+  done
+done
+echo "== 모두 끝: $(date +%T)"
+$ ~/.cache/search-ranking-lab/issue14-speed/measure.sh > ~/.cache/search-ranking-lab/issue14-speed/summary.log 2>&1
+$ cat ~/.cache/search-ranking-lab/issue14-speed/summary.log
+== 1회차 torch: 시작 10:01:52, 부하 평균 0.90 2.23 1.76
+   종료 코드 0, 끝 10:26:32, 부하 평균 12.44 12.63 10.53
+     passages.f32: 112,601개에 1437.9초, 다른 프로세스의 CPU 평균 0.85코어
+     queries.f32: 213개에 0.5초, 다른 프로세스의 CPU 평균 0.48코어
+     질의 지연 시간(질의 213개를 하나씩): p50 11.3ms, p95 13.4ms, 다른 프로세스의 CPU 평균 0.39코어
+   59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b  embeddings/e5-small-torch/passages.f32
+   d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d  embeddings/e5-small-torch/queries.f32
+== 1회차 onnx: 시작 10:29:22, 부하 평균 0.89 7.25 8.80
+   종료 코드 0, 끝 10:44:51, 부하 평균 12.48 13.32 11.82
+     passages.f32: 112,601개에 882.7초, 다른 프로세스의 CPU 평균 0.35코어
+     queries.f32: 213개에 0.4초, 다른 프로세스의 CPU 평균 1.31코어
+     질의 지연 시간(질의 213개를 하나씩): p50 4.8ms, p95 6.6ms, 다른 프로세스의 CPU 평균 1.33코어
+   28cbe3a0b5946bb85aa961fb073598db4a8bf706e6f17a0b6ea184d95427883c  embeddings/e5-small-onnx/passages.f32
+   ff685e027e2706ffe6f174e3343a60308fd5115949c917b10c1848c9d9c234b0  embeddings/e5-small-onnx/queries.f32
+== 2회차 torch: 시작 10:49:32, 부하 평균 0.98 5.89 9.03
+   종료 코드 0, 끝 11:14:09, 부하 평균 12.48 12.66 12.08
+     passages.f32: 112,601개에 1433.8초, 다른 프로세스의 CPU 평균 1.09코어
+     queries.f32: 213개에 0.5초, 다른 프로세스의 CPU 평균 0.64코어
+     질의 지연 시간(질의 213개를 하나씩): p50 12.3ms, p95 15.2ms, 다른 프로세스의 CPU 평균 1.37코어
+   59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b  embeddings/e5-small-torch/passages.f32
+   d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d  embeddings/e5-small-torch/queries.f32
+== 2회차 onnx: 시작 11:17:09, 부하 평균 0.91 7.07 10.00
+   종료 코드 0, 끝 11:32:42, 부하 평균 13.22 12.97 11.99
+     passages.f32: 112,601개에 887.9초, 다른 프로세스의 CPU 평균 0.63코어
+     queries.f32: 213개에 0.4초, 다른 프로세스의 CPU 평균 0.19코어
+     질의 지연 시간(질의 213개를 하나씩): p50 4.3ms, p95 6.0ms, 다른 프로세스의 CPU 평균 0.51코어
+   28cbe3a0b5946bb85aa961fb073598db4a8bf706e6f17a0b6ea184d95427883c  embeddings/e5-small-onnx/passages.f32
+   ff685e027e2706ffe6f174e3343a60308fd5115949c917b10c1848c9d9c234b0  embeddings/e5-small-onnx/queries.f32
+== 3회차 torch: 시작 11:35:32, 부하 평균 0.90 7.39 10.00
+   종료 코드 0, 끝 11:59:44, 부하 평균 12.11 12.07 11.60
+     passages.f32: 112,601개에 1408.6초, 다른 프로세스의 CPU 평균 0.21코어
+     queries.f32: 213개에 0.5초, 다른 프로세스의 CPU 평균 0.23코어
+     질의 지연 시간(질의 213개를 하나씩): p50 11.4ms, p95 13.9ms, 다른 프로세스의 CPU 평균 0.24코어
+   59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b  embeddings/e5-small-torch/passages.f32
+   d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d  embeddings/e5-small-torch/queries.f32
+== 3회차 onnx: 시작 12:02:24, 부하 평균 0.89 7.08 9.77
+   종료 코드 0, 끝 12:17:40, 부하 평균 12.72 12.46 11.66
+     passages.f32: 112,601개에 872.7초, 다른 프로세스의 CPU 평균 0.17코어
+     queries.f32: 213개에 0.4초, 다른 프로세스의 CPU 평균 0.22코어
+     질의 지연 시간(질의 213개를 하나씩): p50 4.3ms, p95 5.8ms, 다른 프로세스의 CPU 평균 0.49코어
+   28cbe3a0b5946bb85aa961fb073598db4a8bf706e6f17a0b6ea184d95427883c  embeddings/e5-small-onnx/passages.f32
+   ff685e027e2706ffe6f174e3343a60308fd5115949c917b10c1848c9d9c234b0  embeddings/e5-small-onnx/queries.f32
+== 모두 끝: 12:17:40
+```
+
+기준에 걸린 구간은 두 실행에 있었다: 1회차 ONNX Runtime의 질의 구간 두 개(1.31, 1.33코어)와 2회차 PyTorch의 문단 구간(1.09코어)과 질의 지연 시간 구간(1.37코어)이다. 이 시간에 다른 작업은 하지 않았고, 무엇이 CPU를 썼는지는 확인하지 못했다. 승인한 기준은 「구간마다 … 1코어 이상이면 그 측정을 버리고 다시 잰다」이고, 버린 뒤 어느 값을 쓸지는 정하지 않았다. 그래서 1 ~ 3회차의 출력을 본 뒤, 4회차의 값을 보기 전에 「구간마다 회차의 순서대로 기준을 통과한 앞의 세 값을 쓴다」고 정했다. 사용자에게 묻지 않고 작업 중에 정한 규칙이다. 그래서 4회차를 두 방식 모두 다시 실행했고, ONNX Runtime 4회차의 문단 구간 값(872.9초)은 쓰지 않는다. 기준에 걸린 구간이 있는 회차를 통째로 버렸다면, ONNX Runtime의 문단 구간은 2 · 3 · 4회차가 되어 중앙값이 872.9초(129.0문단/초)이고, 나머지 세 값(PyTorch의 두 구간, ONNX Runtime의 질의 지연 시간)은 지금과 같다.
+
+```
+$ ~/.cache/search-ranking-lab/issue14-speed/measure.sh 4 > ~/.cache/search-ranking-lab/issue14-speed/summary-4.log 2>&1
+$ cat ~/.cache/search-ranking-lab/issue14-speed/summary-4.log
+== 4회차 torch: 시작 12:20:27, 부하 평균 0.89 7.12 9.73
+   종료 코드 0, 끝 12:44:33, 부하 평균 12.74 12.36 11.72
+     passages.f32: 112,601개에 1403.8초, 다른 프로세스의 CPU 평균 0.19코어
+     queries.f32: 213개에 0.5초, 다른 프로세스의 CPU 평균 0.35코어
+     질의 지연 시간(질의 213개를 하나씩): p50 11.2ms, p95 12.8ms, 다른 프로세스의 CPU 평균 0.27코어
+   59b30eda985cd39bb82e50decfb552c37c2f463e7e8189c62e03607e612b6a7b  embeddings/e5-small-torch/passages.f32
+   d4d6b7d5f574043eec3cdea5539d0203248a2cc8e9eddc094f1fe1999f9a015d  embeddings/e5-small-torch/queries.f32
+== 4회차 onnx: 시작 12:47:13, 부하 평균 0.89 7.24 9.86
+   종료 코드 0, 끝 13:02:31, 부하 평균 13.17 13.43 12.11
+     passages.f32: 112,601개에 872.9초, 다른 프로세스의 CPU 평균 0.16코어
+     queries.f32: 213개에 0.4초, 다른 프로세스의 CPU 평균 0.41코어
+     질의 지연 시간(질의 213개를 하나씩): p50 4.7ms, p95 6.2ms, 다른 프로세스의 CPU 평균 0.12코어
+   28cbe3a0b5946bb85aa961fb073598db4a8bf706e6f17a0b6ea184d95427883c  embeddings/e5-small-onnx/passages.f32
+   ff685e027e2706ffe6f174e3343a60308fd5115949c917b10c1848c9d9c234b0  embeddings/e5-small-onnx/queries.f32
+== 모두 끝: 13:02:31
+```
+
+구간마다 값을 고르고 중앙값과 범위를 낸 스크립트와 출력이다. 이 값을 README의 속도 표에 옮겼다.
+`summary-1-3.log`는 4회차를 실행하기 전에 `summary.log`를 복사한 것이다.
+
+```
+$ cd ~/.cache/search-ranking-lab/issue14-speed && cmp summary.log summary-1-3.log && echo "같다"
+같다
+```
+
+```
+$ cat <임시 폴더>/speed14.py
+"""이슈 #14: 측정 출력(summary-1-3.log, summary-4.log)에서 구간마다 기준(다른 프로세스의 CPU < 1코어)을 통과한 값을
+회차 순서대로 앞에서 세 개 골라 중앙값과 범위를 낸다. 문단/초는 112,601을 걸린 시간으로 나눈다."""
+import re, statistics, sys
+runs = {}
+for path in sys.argv[1:]:
+    for block in open(path, encoding="utf-8").read().split("== ")[1:]:
+        m = re.match(r"(\d)회차 (\w+)", block)
+        if not m: continue
+        p = re.search(r"passages\.f32: 112,601개에 ([\d.]+)초, 다른 프로세스의 CPU 평균 ([\d.]+)코어", block)
+        q = re.search(r"p50 ([\d.]+)ms, p95 ([\d.]+)ms, 다른 프로세스의 CPU 평균 ([\d.]+)코어", block)
+        runs[int(m[1]), m[2]] = {"passages": (float(p[2]), float(p[1])), "latency": (float(q[3]), (float(q[1]), float(q[2])))}
+for backend in ("torch", "onnx"):
+    for window in ("passages", "latency"):
+        picked = [(i, runs[i, backend][window][1]) for i in sorted(n for n, b in runs if b == backend) if runs[i, backend][window][0] < 1][:3]
+        dropped = [i for i in sorted(n for n, b in runs if b == backend) if runs[i, backend][window][0] >= 1]
+        print(f"{backend} {window}: 쓴 회차 {[i for i, _ in picked]}, 버린 회차 {dropped}")
+        if window == "passages":
+            secs = [v for _, v in picked]
+            rates = [112_601 / s for s in secs]
+            print(f"  {statistics.median(secs):.1f}초 ({min(secs):.1f} ~ {max(secs):.1f}), {statistics.median(rates):.1f}문단/초 ({min(rates):.1f} ~ {max(rates):.1f})")
+        else:
+            p50 = [v[0] for _, v in picked]; p95 = [v[1] for _, v in picked]
+            print(f"  p50 {statistics.median(p50):.1f}ms ({min(p50)} ~ {max(p50)}), p95 {statistics.median(p95):.1f}ms ({min(p95)} ~ {max(p95)})")
+$ cd ~/.cache/search-ranking-lab/issue14-speed && python3 -I <임시 폴더>/speed14.py summary-1-3.log summary-4.log
+torch passages: 쓴 회차 [1, 3, 4], 버린 회차 [2]
+  1408.6초 (1403.8 ~ 1437.9), 79.9문단/초 (78.3 ~ 80.2)
+torch latency: 쓴 회차 [1, 3, 4], 버린 회차 [2]
+  p50 11.3ms (11.2 ~ 11.4), p95 13.4ms (12.8 ~ 13.9)
+onnx passages: 쓴 회차 [1, 2, 3], 버린 회차 []
+  882.7초 (872.7 ~ 887.9), 127.6문단/초 (126.8 ~ 129.0)
+onnx latency: 쓴 회차 [2, 3, 4], 버린 회차 [1]
+  p50 4.3ms (4.3 ~ 4.7), p95 6.0ms (5.8 ~ 6.2)
+```
+
+- p50 · p95의 중앙값과 범위는 출력에 0.1ms 단위로 반올림된 값에서 냈다.
+- 부분집합 전체의 속도(PyTorch 79.9, ONNX Runtime 127.6문단/초)는 이슈 #9에서 표본 1,000문단으로 잰 속도(71.1, 105.6문단/초)보다 빠르다. 입력(표본과 부분집합 전체)이 달라서, 두 값의 차이가 부하에서 왔는지는 확인하지 못했다. 같은 입력에서 ONNX Runtime은 PyTorch보다 걸린 시간이 1.60배(1408.6 / 882.7) 짧았다. 이슈 #9의 표본에서는 1.49배(105.6 / 71.1)였다.
+- 이슈 #13에서 부하가 높을 때 잰 값(37.6문단/초)은 쓰지 않는다(이슈 #13을 다시 연 뒤의 결정).
+- 이슈 #9와 #13의 값은 이 기록의 두 절에서 옮겼다.
+
+```
+$ grep -n -o "small torch: 71.1문단/초\|small onnx: 105.6문단/초\|2,995.7초(37.6문단/초)" docs/log.md
+1560:small torch: 71.1문단/초
+1561:small onnx: 105.6문단/초
+3797:2,995.7초(37.6문단/초)
+```
+
+**다시 만든 벡터**
+
+같은 방식으로 네 번 만든 벡터 파일의 해시는 방식마다 모두 같았고(위 출력), PyTorch의 해시는 이슈 #13의 해시(`59b30eda…`, `d4d6b7d5…`)와 같다. 회차마다 복사한 목록 파일도 방식마다 같고, PyTorch의 목록 파일은 커밋된 파일과 같다. 그래서 벡터 줄의 목록 파일(`artifacts/runs/vector.json`)이 입력으로 적은 해시(`699d9b6c…`, 아래 마지막 출력)도 그대로이고, 벡터 줄은 다시 만들지 않았다.
+
+```
+$ git status --short artifacts/
+?? artifacts/embeddings/e5-small-onnx.json
+$ cd ~/.cache/search-ranking-lab/issue14-speed && sha256sum [1234]-*.json
+d3de718bf3cf1f97ca91cc9bffbe5c3673eebc9cd0a90dadde84a3dbaf259890  1-onnx.json
+699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc  1-torch.json
+d3de718bf3cf1f97ca91cc9bffbe5c3673eebc9cd0a90dadde84a3dbaf259890  2-onnx.json
+699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc  2-torch.json
+d3de718bf3cf1f97ca91cc9bffbe5c3673eebc9cd0a90dadde84a3dbaf259890  3-onnx.json
+699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc  3-torch.json
+d3de718bf3cf1f97ca91cc9bffbe5c3673eebc9cd0a90dadde84a3dbaf259890  4-onnx.json
+699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc  4-torch.json
+$ git show HEAD:artifacts/embeddings/e5-small-torch.json | sha256sum
+699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc  -
+$ grep -n "e5-small-torch.json" artifacts/runs/vector.json
+13:    "artifacts/embeddings/e5-small-torch.json": "699d9b6c97fd2f541430c8781fab43810ab9145131a856dbd8f52004ae5659fc"
+```
+
+ONNX Runtime의 목록 파일이다.
+
+```
+$ cat artifacts/embeddings/e5-small-onnx.json
+{
+  "model": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "backend": "onnx",
+  "onnx_file": "onnx/model.onnx",
+  "dims": 384,
+  "versions": {
+    "sentence-transformers": "5.7.0",
+    "torch": "2.15.0+cpu",
+    "onnxruntime": "1.32.0",
+    "optimum-onnx": "0.1.0"
+  },
+  "limit": null,
+  "outputs": {
+    "passages": {
+      "path": "embeddings/e5-small-onnx/passages.f32",
+      "sha256": "28cbe3a0b5946bb85aa961fb073598db4a8bf706e6f17a0b6ea184d95427883c",
+      "count": 112601,
+      "norm": {
+        "min": 0.9999998211860657,
+        "max": 1.0000001192092896
+      },
+      "truncated": 731
+    },
+    "queries": {
+      "path": "embeddings/e5-small-onnx/queries.f32",
+      "sha256": "ff685e027e2706ffe6f174e3343a60308fd5115949c917b10c1848c9d9c234b0",
+      "count": 213,
+      "norm": {
+        "min": 0.9999998807907104,
+        "max": 1.0000001192092896
+      },
+      "truncated": 0
+    }
+  },
+  "inputs": {
+    "embed/model_onnx.toml": "2c89eaedfc767ed33a2ea3c6f6f077da96427571e9e051e61ca0858ee98e0b93",
+    "artifacts/subset.json": "e849a3646c1bce46432f2318549a9169316dbb6b3583f1140598642c83c527f7",
+    "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv": "a365552cfc997a8915e948a3b5994883f641e7c3f12b6af87bbfaf89729e32a8"
+  }
+}
+```
+
+**색인과 검색**
+
+OpenSearch를 띄우고 ONNX Runtime의 임베딩으로 `vector_onnx` 색인을 만들어 검색했다. 첫 번째는 4회차 임베딩이 끝난 직후여서 1분 부하 평균이 9.67이었다. 그 부하는 측정이 남긴 값이지만, 이슈 #13은 부하가 낮을 때만 같은 결과를 확인했으므로 1분 부하 평균이 1 미만이 된 뒤에 한 번 더 만들었다. 두 검색 결과 파일의 해시가 같다(`21157e2c…`). 색인 시간(65.7초, 67.9초)은 한 번씩 잰 값이고, 색인 시간은 이슈 #16이 잰다.
+
+```
+$ make opensearch-start 2>&1 | tail -1
+떴다: http://127.0.0.1:9200
+$ (uptime; make index INDEX=vector_onnx 2>&1 | tail -1; make search INDEX=vector_onnx 2>&1 | tail -1; sha256sum artifacts/runs/vector_onnx.trec artifacts/runs/vector.trec; curl -s "http://127.0.0.1:9200/_cat/segments/vector_onnx?h=segment,docs.count"; uptime) 2>&1 | tee <임시 폴더>/onnx-index1.log
+ 13:02:53 up 13:44,  0 user,  load average: 9.67, 12.61, 11.86
+색인 vector_onnx: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 67.9초
+검색 결과 vector_onnx: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.4초
+21157e2c1e1fceee0d97a4851a93916bf9adf361f1e9f3bbdc8edf62751cdc13  artifacts/runs/vector_onnx.trec
+609e6104a712a03bc8f024be90d492f0cb27efa1e69aa30c5ce752aa55311c03  artifacts/runs/vector.trec
+_c 112601
+ 13:04:05 up 13:45,  0 user,  load average: 3.84, 10.18, 11.07
+$ until awk '{exit !($1 < 1)}' /proc/loadavg; do sleep 10; done; (uptime; make index INDEX=vector_onnx 2>&1 | tail -1; make search INDEX=vector_onnx 2>&1 | tail -1; sha256sum artifacts/runs/vector_onnx.trec; git status --short artifacts/; uptime) 2>&1 | tee <임시 폴더>/onnx-index2.log
+ 13:06:12 up 13:47,  0 user,  load average: 0.97, 7.00, 9.79
+색인 vector_onnx: 문서 112,601개, 샤드 1개, 복제본 0개, 색인을 만들고 넣고 새로 고치는 데 65.7초
+검색 결과 vector_onnx: 질의 213개, 결과가 100건보다 적은 질의 0개 (결과가 없는 질의 []), 검색 0.1초
+21157e2c1e1fceee0d97a4851a93916bf9adf361f1e9f3bbdc8edf62751cdc13  artifacts/runs/vector_onnx.trec
+?? artifacts/embeddings/e5-small-onnx.json
+?? artifacts/runs/vector_onnx.json
+?? artifacts/runs/vector_onnx.trec
+ 13:07:22 up 13:48,  0 user,  load average: 1.14, 5.79, 9.17
+```
+
+**두 방식의 차이**
+
+두 방식의 벡터와 두 검색 결과 파일을 저장소 밖의 스크립트로 비교했다. 상위 10건은 두 가지로 셌다: 저장소의 두 검색 결과 파일(근사 검색)과, 두 벡터로 모든 문단과의 내적을 계산해 낸 정확한 상위 10건이다. 벡터의 길이는 1에 가깝다(목록 파일의 `norm`이 0.9999998 ~ 1.0000001). 그래서 내적의 순서는 `l2` 거리의 순서와 거의 같고, 점수가 아주 가까운 문단끼리는 순서가 다를 수 있다(추론). 두 방식의 정확한 상위 10건은 같은 내적으로 냈으므로, 그 비교에는 이 차이가 들어가지 않는다.
+
+```
+$ cat <임시 폴더>/compare14.py
+"""이슈 #14: PyTorch와 ONNX Runtime 임베딩의 차이와, 상위 10건이 달라진 질의의 수. 저장소에 넣지 않는다.
+
+1. 문단 · 질의마다 두 벡터의 코사인 유사도(최솟값, 하위 백분위, 중앙값)와 성분 차이의 최댓값.
+2. 코사인이 가장 낮은 문단 10개의 토큰 수(512토큰에서 잘린 문단인지).
+3. 상위 10건이 달라진 질의의 수: 저장소의 두 검색 결과 파일(근사 검색)과, 두 벡터로 따로 낸 정확한 상위 10건(모든 문단과의 내적).
+   순서까지 같은지와 집합이 같은지를 따로 센다.
+"""
+import json
+import os
+
+import numpy as np
+
+from corpus.subset import CACHE, REPO
+from eval.run_file import read_run
+from search.run import TOPICS, read_topics
+
+
+def load(name: str, kind: str) -> np.ndarray:
+    return np.fromfile(CACHE / "embeddings" / name / f"{kind}.f32", dtype="<f4").reshape(-1, 384)
+
+
+def changed(a: dict, b: dict, k: int = 10) -> tuple[int, int]:
+    """(순서까지 따져 상위 k건이 다른 질의의 수, 상위 k건의 집합이 다른 질의의 수)."""
+    return sum(a[q][:k] != b[q][:k] for q in a), sum(set(a[q][:k]) != set(b[q][:k]) for q in a)
+
+
+vectors = {}
+for kind in ("passages", "queries"):
+    t, o = load("e5-small-torch", kind), load("e5-small-onnx", kind)
+    vectors[kind] = (t, o)
+    cos = (t * o).sum(1) / (np.linalg.norm(t, axis=1) * np.linalg.norm(o, axis=1))
+    print(
+        f"{kind} {len(cos):,}개: 코사인 최솟값 {cos.min():.7f}, 0.1백분위 {np.percentile(cos, 0.1):.7f}, "
+        f"중앙값 {np.median(cos):.7f}, 최댓값 {cos.max():.7f}, 성분 차이의 절댓값 최대 {np.abs(t - o).max():.2e}, "
+        f"두 벡터가 바이트까지 같은 줄 {(t == o).all(1).sum():,}개"
+    )
+    if kind == "passages":
+        os.environ["HF_HOME"] = str(CACHE / "huggingface")
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(
+            "intfloat/multilingual-e5-small", revision="614241f622f53c4eeff9890bdc4f31cfecc418b3"
+        )
+        with (CACHE / "subset" / "passages.jsonl").open(encoding="utf-8") as lines:
+            rows = [json.loads(line) for line in lines]
+        lowest = np.argsort(cos)[:10]
+        texts = [f"passage: {rows[i]['title']}\n{rows[i]['text']}" for i in lowest]
+        lengths = [len(ids) for ids in tokenizer(texts)["input_ids"]]
+        print("  코사인이 가장 낮은 문단 10개(문단 ID, 코사인, 토큰 수):")
+        for i, length in zip(lowest, lengths):
+            print(f"    {rows[i]['docid']} {cos[i]:.7f} {length}")
+        docids = [row["docid"] for row in rows]
+
+topics = list(read_topics(TOPICS))
+runs = [read_run(REPO / "artifacts" / "runs" / f"{name}.trec", topics) for name in ("vector", "vector_onnx")]
+print("검색 결과 파일(근사 검색, HNSW) vector와 vector_onnx: 상위 10건이 다른 질의 %d개(순서까지), %d개(집합)" % changed(*runs))
+exact = []
+for p, q in zip(vectors["passages"], vectors["queries"]):
+    scores = q @ p.T  # 길이가 1인 벡터여서 내적의 순서가 l2 거리의 순서와 같다
+    top = np.argsort(-scores, axis=1, kind="stable")[:, :10]
+    exact.append({query: [docids[i] for i in row] for query, row in zip(topics, top)})
+print("정확한 상위 10건(PyTorch 벡터와 ONNX Runtime 벡터): 다른 질의 %d개(순서까지), %d개(집합)" % changed(*exact))
+for name, run, ex in zip(("vector", "vector_onnx"), runs, exact):
+    print(f"{name}: 검색 결과 파일과 정확한 상위 10건이 다른 질의 %d개(순서까지), %d개(집합)" % changed(run, ex))
+$ PYTHONPATH=. uv run --group embed python <임시 폴더>/compare14.py 2>&1 | grep -v -i warn
+passages 112,601개: 코사인 최솟값 0.9999998, 0.1백분위 0.9999999, 중앙값 1.0000000, 최댓값 1.0000002, 성분 차이의 절댓값 최대 1.68e-07, 두 벡터가 바이트까지 같은 줄 0개
+  코사인이 가장 낮은 문단 10개(문단 ID, 코사인, 토큰 수):
+    714946#3 0.9999998 254
+    503521#4 0.9999998 99
+    1623365#0 0.9999998 85
+    1604626#0 0.9999998 124
+    56310#2 0.9999998 119
+    230323#5 0.9999998 18
+    1395319#5 0.9999998 112
+    723142#4 0.9999999 49
+    727359#1 0.9999999 64
+    33866#3 0.9999999 194
+queries 213개: 코사인 최솟값 0.9999999, 0.1백분위 0.9999999, 중앙값 1.0000000, 최댓값 1.0000001, 성분 차이의 절댓값 최대 1.53e-07, 두 벡터가 바이트까지 같은 줄 0개
+검색 결과 파일(근사 검색, HNSW) vector와 vector_onnx: 상위 10건이 다른 질의 3개(순서까지), 3개(집합)
+정확한 상위 10건(PyTorch 벡터와 ONNX Runtime 벡터): 다른 질의 0개(순서까지), 0개(집합)
+vector: 검색 결과 파일과 정확한 상위 10건이 다른 질의 23개(순서까지), 23개(집합)
+vector_onnx: 검색 결과 파일과 정확한 상위 10건이 다른 질의 23개(순서까지), 23개(집합)
+```
+
+- 같은 문단의 두 벡터 가운데 바이트까지 같은 것은 없었다. 문단마다 잰 코사인 유사도의 최솟값은 0.9999998, 질의는 0.9999999였다. 성분마다의 차이는 절댓값이 1.68e-07 이하였다. 코사인이 1보다 큰 값(1.0000002)은 32비트 실수로 저장한 벡터의 반올림에서 온 것으로 본다(추론).
+- 코사인이 가장 낮은 문단 10개는 토큰 수가 18 ~ 254로, 512토큰에서 잘린 문단(731개)이 아니다.
+- 두 검색 결과 파일에서 상위 10건이 달라진 질의는 3개이고, 순서로 세어도 집합으로 세어도 같았다. 두 벡터로 낸 정확한 상위 10건은 213개 질의에서 모두 같았다. 그래서 그 3개의 차이는 두 벡터의 순위가 달라서가 아니라, 조금 다른 벡터로 만든 HNSW 그래프가 서로 달라서 생긴 것으로 본다(추론). 두 검색 결과 파일은 각각 정확한 상위 10건과 23개 질의에서 다르다. 이 차이는 주로 근사 검색에서 왔다고 본다(추론). 위에 적은 내적과 `l2` 거리의 차이와, 아래에 적은 동점 처리의 차이도 섞여 있을 수 있다. 이 이슈에서 근사 검색은 바꾸지 않았다.
+- 정확한 상위 10건은 점수가 같은 문단을 부분집합 파일의 순서로 놓는다. 검색 결과 파일은 문단 ID의 순서로 놓는다(계획 4.1절 22번). 점수가 같은 문단이 있었는지는 확인하지 못했다.
+
+**결과 표**
+
+`make eval`로 결과 표와 질의별 변화 표를 다시 만들었다. ONNX Runtime 줄의 nDCG@10은 벡터 줄과 같은 0.6962이고, 직전 줄과의 차이는 +0.0000 [+0.0000, +0.0001]이다. 질의별로는 213개 가운데 1개가 오르고 212개가 같았다. 상위 10건이 달라진 3개 가운데 2개는 nDCG@10이 바뀌지 않았다(추론: 상위 10건이 같은 질의는 nDCG@10도 같으므로, 오른 1개는 그 3개 가운데 있다).
+
+```
+$ make eval 2>&1 | tail -3; sed -n '/make eval이 이 줄부터 「결과 표 끝」/,/질의별 변화 표 끝/p' README.md | grep -E '^\| (multi|BM25)'
+| BM25 + nori 형태소 분석 | BM25 기준선 (형태소 분석 없음) | 126 | 24 | 63 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | BM25 기준선 (형태소 분석 없음) | 145 | 20 | 48 |
+| multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | multilingual-e5-small 벡터 검색 (근사, HNSW) | 1 | 0 | 212 |
+| BM25 기준선 (형태소 분석 없음) | [`eval/experiments/baseline.toml`](eval/experiments/baseline.toml) | 0.3401 |  |  | 0.6099 | 0.3871 |  |
+| BM25 + nori 형태소 분석 | [`eval/experiments/nori.toml`](eval/experiments/nori.toml) | 0.5801 | +0.2400 [+0.1950, +0.2863] | +0.2400 [+0.1950, +0.2863] | 0.9546 | 0.5759 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW) | [`eval/experiments/vector.toml`](eval/experiments/vector.toml) | 0.6962 | +0.3561 [+0.3047, +0.4076] | +0.3561 [+0.3047, +0.4076] | 0.9763 | 0.7563 |  |
+| multilingual-e5-small 벡터 검색 (근사, HNSW, ONNX Runtime) | [`eval/experiments/vector_onnx.toml`](eval/experiments/vector_onnx.toml) | 0.6962 | +0.0000 [+0.0000, +0.0001] | +0.3561 [+0.3047, +0.4077] | 0.9763 | 0.7563 |  |
+```
+
+처음 세 줄은 `make eval`이 출력하는 표의 끝(질의별 변화 표)이고, 나머지 네 줄은 README의 결과 표다. `sed`의 범위는 질의별 변화 표의 시작 표시에도 「질의별 변화 표 끝」이라는 글자가 있어서 그 줄에서 멈추었다. `make eval`을 한 번 더 실행하기 전과 뒤의 README 해시가 같다(아래 출력). 재검토 뒤에 README의 속도 절을 마지막으로 고친 다음에 실행했다. 「상위 10건이 달라진 3개 가운데 2개는 nDCG@10이 바뀌지 않았다」는 위 질의별 변화 표(오른 질의 1개, 같은 질의 212개)와 「두 방식의 차이」의 3개에서 낸 것이다.
+
+```
+$ sha256sum README.md > <임시 폴더>/readme-before.sha; make eval > /dev/null 2>&1; sha256sum README.md | diff - <임시 폴더>/readme-before.sha && echo "README 그대로"
+README 그대로
+```
+
+**README**
+
+결과 표의 설명에 ONNX Runtime 줄을 더했고, 결과 표 밖(`make eval`이 다시 쓰지 않는 곳)에 「임베딩 속도: PyTorch와 ONNX Runtime」 절을 더했다. 속도 표의 값은 위 「측정」의 `speed14.py` 출력이다.
+
+**확인하지 못한 것과 미룬 일**
+
+- 시험 실행 두 번과 측정의 두 실행(1회차 ONNX Runtime, 2회차 PyTorch)에서 다른 프로세스가 1코어 넘게 CPU를 썼는데, 무엇이었는지는 확인하지 못했다.
+- WSL 밖(Windows)에서 쓴 CPU는 버리는 기준이 잡지 못한다고 본다(추론). WSL이 가상 머신에서 돌고 `/proc/stat`이 그 가상 머신의 CPU 시간을 센다는 것은 이 기록에서 출처로 확인하지 못했다. 호스트가 가상 머신의 CPU를 빼앗은 시간은 steal 칸에 나올 수 있는데(추론), 부팅한 뒤부터 쌓인 그 칸이 측정을 시작하기 전(02:35)에도 측정이 끝난 뒤(13:31)에도 0이었다(아래 출력). 그 칸이 이 PC에서 실제로 채워지는지는 확인하지 못했다.
+- PyTorch와 ONNX Runtime의 속도는 이 PC의 스레드 12, 배치 32에서만 쟀다. 다른 스레드 수와 배치 크기에서 두 방식의 차이가 같은지는 확인하지 못했다.
+- 질의 지연 시간은 질의 임베딩만 잰 것이다. 검색까지 든 지연 시간은 이슈 #16이 잰다.
+- `make rebuild`는 ONNX Runtime의 임베딩과 `vector_onnx` 색인을 아직 만들지 않는다. 1단계의 `make rebuild`에 넣는 일은 이슈 #17이 맡는다.
+- 계획 3절은 1 · 2단계 뒤에 임베딩을 ONNX Runtime으로 고정한다. 이 이슈는 ONNX Runtime의 벡터 줄을 만들었을 뿐이고, `make embed`의 기본값(`EMBED`)은 여전히 PyTorch다. 뒤의 단계가 ONNX Runtime의 결과를 쓰게 하는 일은 이슈 #15(ONNX Runtime 벡터 검색 결과를 RRF의 입력으로 쓴다)와 이슈 #17(`make rebuild`가 두 방식의 임베딩을 만든다)이 맡는다.
+
+```
+$ head -1 /proc/stat; uptime   # 측정을 시작하기 전, 승인을 받기 전에 실행했다
+cpu  9908544 0 272332 18055087 6595 0 183464 0 0 0
+ 02:35:30 up  3:16,  0 user,  load average: 0.50, 0.48, 0.80
+$ date +%T; head -1 /proc/stat   # 측정과 색인이 모두 끝난 뒤
+13:31:02
+cpu  21470110 0 867927 100103902 16660 0 490242 0 0 0
+```
+
+두 줄 모두 여덟째 칸(steal)이 0이다.
+
+**검토**
+
+`code-review`의 두 축(표준, 명세)을 병렬로 돌렸다. 표준 축은 `CODING_STANDARDS.md`의 「잰 범위」, 「출력」, 「명령 출력 옮기기」, 「인용과 추론」을 인용했다.
+
+| 지적 | 축 | 처리 |
+|---|---|---|
+| 「평균 11.99코어」에 한 번 잰 범위가 없고, ONNX Runtime이 12코어를 넘은 구간(12.62, 14.29)을 적지 않음. README의 「스레드 12」와 걸림 | 표준 | 범위와 두 값을 적고, 스레드 12는 모델을 실행하는 스레드라고 이 절과 README에 밝혔다 |
+| `cmp`, `who_uses_cpu.py`, 두 번째 `make eval`에 명령과 출력이 없음 | 표준 | 명령과 출력을 넣었다. `who_uses_cpu.py`로 겹치지 않았다고 본 것은 추론이라고 밝혔다 |
+| 쉬는 상태의 CPU를 잰 명령을 자리표시로 바꿔 적음 | 표준 | 실제 명령으로 바꾸었다 |
+| 추론 표시가 없음: 근사 검색의 차이, 셈의 단위와 음수, WSL 밖의 CPU, 「벡터의 길이가 1」 | 표준 | 추론이라고 밝히고, `getconf CLK_TCK`의 출력과 목록 파일의 `norm` 범위를 근거로 적었다 |
+| 이전 값(이슈 #9의 속도, #13의 속도, 검사 수)이 같은 절에 없음 | 표준 | 이슈 #9 · #13의 값은 `grep` 출력으로 옮겼고, 검사 수는 이전 값(5개)을 문장에 적었다 |
+| 「부하가 낮았던」 시험 실행의 1분 부하 평균이 2.22였음 | 표준(판단) | 다른 프로세스의 CPU로 고쳐 적고, 부하 평균이 기준보다 높았다고 적었다 |
+| 「앞의 세 값」 규칙을 누가 언제 정했는지 없음 | 표준(판단) · 명세 | 사용자에게 묻지 않고 1 ~ 3회차를 본 뒤 4회차 전에 정했다고 적고, 회차를 통째로 버렸을 때의 값(ONNX Runtime 872.9초)을 적었다 |
+| 이름: 실행 방식을 담는 사전 `run`(이 저장소에서 run은 검색 결과 파일), 질의문 파일 검사의 이름에 있는 「vector files」 | 표준(판단) | `runtime`, `test_onnx_vector_index_and_search_files_are_the_same_as_the_torch_ones`로 바꾸었다 |
+| `embed/speed.py`와 같은 ONNX Runtime 인자 블록, 위치로 읽는 `Snapshot` 튜플, 측정 함수가 벡터 모듈에 있음, 실행 방식을 더하려면 여섯 곳을 고쳐야 함 | 표준(판단) | 고치지 않았다(판단). 닫힌 이슈의 `embed/speed.py`는 고치지 않으려 했다. 여섯 곳을 고쳐야 하는 것은 승인한 설계(색인 이름이 임베딩 설정을 고른다)에서 온다. `Snapshot` 튜플과 측정 함수의 위치는 승인받은 것이 아니라 구현하면서 고른 것이다 |
+| 계획 3절의 「ONNX Runtime으로 고정」이 README 문장 하나뿐이고 `make embed`의 기본값은 PyTorch | 명세 | 「확인하지 못한 것과 미룬 일」에 이슈 #15와 #17이 맡는다고 적었다 |
+| `python -m embed.vectors 1000`의 예전 형식이 실패하고, 목록 파일에 optimum-onnx의 판이 더 적힘 | 명세 | 고치지 않았다. 실행 방법은 모듈 설명과 `Makefile`에 있다 |
+| 닫는 댓글이 아직 없음 | 명세 | 이슈를 닫을 때 단다 |
+
+검토 뒤에 바꾼 코드는 두 이름뿐이다. 목록 파일에 쓰는 열쇠와 값이 바뀌지 않으므로 임베딩, 색인, 검색은 다시 하지 않았다. 아래 전체 검사가, 바꾼 이름의 코드와 지금 저장소에 있는 두 임베딩 목록 파일(PyTorch는 커밋된 파일과 같고 ONNX Runtime은 아직 커밋하지 않았다)로 통과한다. README의 속도 절을 고친 뒤에 `make eval`을 다시 실행해 README의 해시가 바뀌지 않는 것을 위 「결과 표」에서 보였다.
+
+**재검토**
+
+계획 9절 4번에 따라, 검토를 반영한 뒤 표준 축 하나로 이 절을 다시 검토했다. 위반 네 가지와 판단 다섯 가지가 나왔다.
+
+- 위반:
+  - 두 번째 `make eval`의 근거가 HEAD와 비교한 `git diff --stat`이었다. 실행 전후의 README 해시로 바꾸었다.
+  - 「커밋한 목록 파일로 통과한다」고 썼지만 ONNX Runtime의 목록 파일은 커밋 전이다. 그렇게 고쳐 적었다.
+  - 「0.2코어쯤」이 구간 여덟 개 가운데 두 개(0.59, 0.31)와 맞지 않았다. 구간마다의 범위로 적었다.
+  - 「나머지는 승인한 설계다」에 승인받지 않은 `Snapshot` 튜플이 섞여 있었다. 승인한 것과 구현하면서 고른 것을 나누어 적었다.
+- 판단:
+  - 벡터 줄의 목록 파일에 `699d9b6c…`가 적혀 있다는 출력을 넣었다.
+  - 고치지 않은 네 검사가 통과한 근거를 아래 전체 검사로 밝혔다.
+  - 「확인하지 않았다」 「가리지 않는다」를 「확인하지 못했다」로 고쳤다.
+  - 「3개 가운데 2개」에 추론 표시를 했다.
+  - WSL에 관한 문장의 출처가 없다고 적었고, 측정이 끝난 뒤의 steal 칸을 다시 받았다. README의 같은 문장도 「보이지 않는 것으로 본다」로 고쳤다.
+
+재검토 뒤에는 코드를 바꾸지 않았고, 문장과 README만 고쳤다. 고친 뒤에 재검토는 다시 하지 않았다.
+
+**전체 검사와 타입 검사**
+
+이 절을 쓴 뒤에 실행했다. OpenSearch는 떠 있었고, `embed` 묶음이 설치된 이 PC의 가상 환경에서 실행했다.
+
+```
+$ make test typecheck
+uv run pytest
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <저장소>
+configfile: pyproject.toml
+testpaths: eval, corpus, search, checks, embed
+collected 92 items
+
+eval/test_bootstrap.py ......                                            [  6%]
+eval/test_metrics.py .........                                           [ 16%]
+eval/test_probes.py ....x...                                             [ 25%]
+eval/test_public_tool.py ......                                          [ 31%]
+eval/test_run_file.py .......                                            [ 39%]
+eval/test_table.py .........                                             [ 48%]
+corpus/test_data_counts.py ...                                           [ 52%]
+corpus/test_subset.py .........                                          [ 61%]
+search/test_index.py .....                                               [ 67%]
+search/test_queries_readme.py ...                                        [ 70%]
+search/test_run.py .....                                                 [ 76%]
+checks/test_log.py ..                                                    [ 78%]
+checks/test_public_text.py ..........                                    [ 89%]
+embed/test_speed.py ..                                                   [ 91%]
+embed/test_vectors.py ........                                           [100%]
+
+======================== 91 passed, 1 xfailed in 12.24s ========================
+uv run mypy eval corpus search checks embed
+Success: no issues found in 30 source files
+```

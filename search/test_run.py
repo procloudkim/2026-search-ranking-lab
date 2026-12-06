@@ -15,10 +15,14 @@ TOPICS = "data/miracl-ko-dev/topics.miracl-v1.0-ko-dev.tsv"
 
 # search.run이 만든 목록 파일만 이름으로 적는다. search.run으로 새 색인을 검색하면 여기에 이름을 더한다.
 # 벡터 검색은 질의 벡터를 임베딩 목록 파일이 가리키는 파일에서 읽으므로, 그 목록 파일도 입력이다(이슈 #13).
-EXTRA_INPUTS = {"vector": {"artifacts/embeddings/e5-small-torch.json"}}
+# 두 벡터 줄은 실행 방식이 다른 임베딩을 쓴다: vector는 PyTorch, vector_onnx는 ONNX Runtime이다(이슈 #14)
+EXTRA_INPUTS = {
+    "vector": {"artifacts/embeddings/e5-small-torch.json"},
+    "vector_onnx": {"artifacts/embeddings/e5-small-onnx.json"},
+}
 
 
-@pytest.mark.parametrize("name", ["baseline", "nori", "vector"])
+@pytest.mark.parametrize("name", ["baseline", "nori", "vector", "vector_onnx"])
 def test_manifest_matches_run_file_and_inputs(name: str) -> None:
     manifest = json.loads((REPO / "artifacts" / "runs" / f"{name}.json").read_text(encoding="utf-8"))
     run_path = REPO / manifest["output"]
